@@ -1,0 +1,24 @@
+# Git and editor files
+.git
+.gitignore
+.vscode
+.idea
+
+# Local env and virtual environments
+.env
+.env.*
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Optional build artifacts
+*.log
+build/
+dist/
