@@ -14,6 +14,11 @@ if not ALLOWED_HOSTS:
     raise ImproperlyConfigured("ALLOWED_HOSTS must not be empty.")
 
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
+if not CSRF_TRUSTED_ORIGINS:
+    render_external_hostname = env("RENDER_EXTERNAL_HOSTNAME", default="")
+    if render_external_hostname:
+        CSRF_TRUSTED_ORIGINS = [f"https://{render_external_hostname}"]
+
 if not CSRF_TRUSTED_ORIGINS or any(
     not origin.startswith("https://") for origin in CSRF_TRUSTED_ORIGINS
 ):

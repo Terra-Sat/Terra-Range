@@ -16,8 +16,10 @@ Configure these environment variables on the hosting service:
   defaults to `*` if unset, as a temporary deployment convenience. This disables
   Django's Host-header validation; replace it with the actual Render and custom
   domain hostnames before treating the service as production-ready.
-- `CSRF_TRUSTED_ORIGINS`: comma-separated HTTPS origins, including the temporary
-  hosting hostname and any custom domain.
+- `CSRF_TRUSTED_ORIGINS`: optional comma-separated HTTPS origins. On Render, the
+  `onrender.com` origin is inferred from `RENDER_EXTERNAL_HOSTNAME` if this is
+  unset or empty. When setting this explicitly, include both the Render origin
+  and any custom domain; the app does not trust arbitrary origins.
 - `SECURE_HSTS_SECONDS`: leave unset (defaults to `0`) until HTTPS is confirmed;
   then consider enabling HSTS.
 
