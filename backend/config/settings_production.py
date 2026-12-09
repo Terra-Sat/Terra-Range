@@ -9,9 +9,9 @@ if not SECRET_KEY or SECRET_KEY in {"change-me", "django-insecure-change-me"}:
 
 DEBUG = False
 
-ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
-if not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS:
-    raise ImproperlyConfigured("ALLOWED_HOSTS must list the production hostnames.")
+ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["*"])
+if not ALLOWED_HOSTS:
+    raise ImproperlyConfigured("ALLOWED_HOSTS must not be empty.")
 
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 if not CSRF_TRUSTED_ORIGINS or any(

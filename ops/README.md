@@ -12,7 +12,10 @@ Configure these environment variables on the hosting service:
 
 - `DATABASE_URL`: the managed PostgreSQL/PostGIS connection URL.
 - `DJANGO_SECRET_KEY`: a unique, random Django secret; do not commit it.
-- `ALLOWED_HOSTS`: comma-separated hostnames, without schemes.
+- `ALLOWED_HOSTS`: comma-separated hostnames, without schemes. It currently
+  defaults to `*` if unset, as a temporary deployment convenience. This disables
+  Django's Host-header validation; replace it with the actual Render and custom
+  domain hostnames before treating the service as production-ready.
 - `CSRF_TRUSTED_ORIGINS`: comma-separated HTTPS origins, including the temporary
   hosting hostname and any custom domain.
 - `SECURE_HSTS_SECONDS`: leave unset (defaults to `0`) until HTTPS is confirmed;
