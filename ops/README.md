@@ -1,3 +1,27 @@
 # Operations
 
-This folder contains deployment notes, tile server configuration, and backup guidance for the Terra-Range deployment environment.
+## Production web service
+
+Build the web image from the repository root with the root `Dockerfile`. It uses
+`config.settings_production`, collects static assets at container startup, and
+serves Django through Gunicorn. The image includes GDAL and GEOS runtime
+libraries required by Django's PostGIS backend. Do not use the development
+`runserver` command for a public deployment.
+
+Configure these environment variables on the hosting service:
+
+- `DATABASE_URL`: the managed PostgreSQL/PostGIS connection URL.
+- `DJANGO_SECRET_KEY`: a unique, random Django secret; do not commit it.
+- `ALLOWED_HOSTS`: comma-separated hostnames, without schemes.
+- `CSRF_TRUSTED_ORIGINS`: comma-separated HTTPS origins, including the temporary
+  hosting hostname and any custom domain.
+- `SECURE_HSTS_SECONDS`: leave unset (defaults to `0`) until HTTPS is confirmed;
+  then consider enabling HSTS.
+
+Run `python backend/manage.py migrate` as the host's pre-deploy/release command.
+The container's startup command runs `collectstatic` and then Gunicorn, binding
+to the host-provided `PORT` (or `8000` for local container runs).
+
+For local production-settings checks, set all required variables and use
+`DJANGO_SETTINGS_MODULE=config.settings_production`. Never put production
+credentials in `.env.example` or commit a real `.env` file.

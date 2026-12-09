@@ -29,6 +29,7 @@ venv/
 build/
 dist/
 *.log
+/backend/staticfiles/
 
 backend/data/raw/
 frontend/data/*.geojson

@@ -1,3 +1,5 @@
+![Terra Range logo](terra_range_logo_small.jpg)
+
 # Terra Range: Theory of Change and Opportunity Brief
 
 **Draft for discussion | Marsabit County, Kenya | 4 December 2026**
@@ -60,6 +62,21 @@ Rule-based alerts can highlight persistent stress (for example, VCI3 below a con
 
 After human review, professional responders can receive an approved advisory through the channels selected for the pilot (for example, an NDMA/County Steering Group meeting, SMS or WhatsApp). The delivery layer supports registration, language preference, channel-specific consent, delivery status, retries and opt-out. The initial design excludes bulk community messaging and conflict-related content. The case record can then track whether the advisory was received and what action followed.
 
+### 2.5 Resource scarcity and conflict sensitivity
+
+Terra Range can monitor **resource stress**; it cannot determine that scarcity caused a conflict. Its environmental indicators can show persistent rainfall deficit, declining vegetation condition, increasing travel time to mapped water, low or stale water-point verification, and concentration of exposure around stressed grazing areas. These are prompts for checking conditions and coordinating a response. They do not identify a group as a threat, forecast violence, infer an impending clash, or establish who has rights to a resource.
+
+This distinction matters in Marsabit. An International Alert conflict-sensitivity assessment conducted in November 2023 engaged **88 stakeholders** through focus groups, interviews and a workshop. It identified **more than 20 conflict hotspots in the Lake Turkana East study area** and described natural-resource-based, ethno-political and culturally driven conflict dynamics. Competition over grazing and water was among the reported drivers, alongside boundary disputes, political competition and cultural practices. The hotspot figure is bounded to that assessment area and method; it is not a county-wide count or a live conflict-risk map. [International Alert, Marsabit County conflict-sensitivity assessment (2024)](https://www.international-alert.org/publications/conflict-sensitivity-assessment-marsabit-county-kenya/)
+
+Terra Range's role in peacebuilding should therefore be **supporting locally led prevention and coordination**, not resolving disputes itself:
+
+1. Provide a shared, dated picture of environmental conditions and their uncertainty for authorized county and community institutions.
+2. Let legitimate local actors—including relevant peace committees, elders, women and youth representatives, ward administrators and resource managers—interpret the information together, including their own access rules and customary calendars.
+3. Support neutral verification and agreed, non-coercive preparedness steps, such as checking water-point functionality, convening resource-sharing discussions, or updating a locally agreed grazing and water-use plan.
+4. Record decisions, responsible actors and follow-up, while allowing affected communities to challenge inaccurate or harmful interpretations.
+
+Resource scarcity can be worsened by drought, but conflict also has governance, political, historical and cultural drivers. Any specific mediation or resource-sharing agreement must be led by trusted local peacebuilding actors with consent and appropriate safeguards. Terra Range should not publish sensitive routes, water points, identities or incident locations to a general audience, and environmental or vulnerability layers must never be used to justify restricting movement or access.
+
 ## 3. Theory of change
 
 | Stage | Terra Range contribution | What must also be true |
@@ -91,6 +108,7 @@ NDMA's system already uses remotely sensed and socio-economic information; FEWS 
 - **Designed for validation:** vegetation classifications are compared against NDMA-published vegetation classes; lagged rainfall signals are excluded from alerts unless out-of-sample skill supports their use; water-access estimates are compared with field observations.
 - **Safeguards by architecture:** restricted conflict data is separated; sensitive reports are not used to generate automatic conflict alerts; population exposure is aggregated; community messaging is not part of phase one.
 - **Operational handoff:** alerts can be assigned, checked, substantiated or rejected, actioned, closed and communicated, leaving a review history.
+- **Conflict-sensitive use:** resource-stress outputs can inform dialogue and preparedness only through authorized, inclusive local processes; conflict-event data remains separate and restricted.
 
 ## 5. Impact in numbers: what is known and what must be measured
 
@@ -105,6 +123,7 @@ NDMA's system already uses remotely sensed and socio-economic information; FEWS 
 | Nominal grid scale | Roughly 2,800 cells before masking | Project design estimate, not a count of populated or valid-data cells |
 | Historical national drought benchmark | 3.7 million people affected; US$12.1 billion damages/losses; >US$1.7 billion recovery needs (2008–2011) | National historical loss context, not Terra Range's addressable or avoidable impact |
 | Dated water-access context | 19.1 km average livestock return trek to water (February 2025), versus 17.7 km in January 2025 | NDMA-reported observation for that reporting period; not current and not independently validated by Terra Range |
+| Conflict-sensitivity evidence | 88 stakeholders; 20+ reported hotspots (November 2023 assessment) | International Alert study focused on Lake Turkana East; qualitative assessment, not a county-wide incident total or current risk measure |
 
 ### 5.2 Pilot outcome measures to establish
 
@@ -131,6 +150,8 @@ Suggested first evaluation: establish a pre-deployment baseline, agree operation
 - **Population is estimated between censuses:** ward control totals and gridded allocation should always retain reference year and estimation labels.
 - **A composite can hide disagreement:** show components, completeness and sensitivity; withhold composites when key inputs are missing or unstable.
 - **Alerts can create fatigue or harm:** validate thresholds, record false alarms, require human review and never use environmental stress as a proxy for conflict probability.
+- **Conflict framing can stigmatize communities:** scarcity maps can expose resources or imply collective blame. Apply access controls, generalize sensitive geography, involve local reviewers, document uncertainty and provide a correction route.
+- **Scarcity is not a complete explanation:** resource pressure may coincide with conflict, but the platform cannot establish causation or resolve political, historical and governance disputes.
 - **Information is not response capacity:** a timely alert does not guarantee staff, budget, water trucking, veterinary services or other action.
 - **Pilot evidence is incomplete:** the project is designed for Marsabit but data ingestion, validation, user acceptance and impact measurement remain prerequisites for credible claims.
 - **Method version needs confirmation:** repository configuration refers to a 2001–2020 baseline, while the README also describes a 2001–2025 default. The pilot must choose and document the actual baseline before publishing indicator values.
@@ -144,6 +165,7 @@ Terra Range's case is that an integrated, explainable spatial picture can help M
 - Kenya National Bureau of Statistics, [2019 Kenya Population and Housing Census, Volume I](https://www.knbs.or.ke/wp-content/uploads/2023/09/2019-Kenya-population-and-Housing-Census-Volume-1-Population-By-County-And-Sub-County.pdf).
 - National Drought Management Authority, [National Drought Early Warning Bulletin, January 2026 (system overview)](https://knowledgeweb.ndma.go.ke/Content/LibraryDocuments/National_DEW_Bulletin_January_202620260217011002.pdf).
 - National Drought Management Authority, [Marsabit County Drought Early Warning Bulletin, February 2025](https://knowledgeweb.ndma.go.ke/Content/LibraryDocuments/Marsabit_DEW_Bulletin_February_202520250324124444.pdf).
+- International Alert, [Conflict sensitivity assessment in Marsabit County, Kenya (2024)](https://www.international-alert.org/publications/conflict-sensitivity-assessment-marsabit-county-kenya/).
 - World Bank Group, [Climate Risk Country Profile: Kenya](https://climateknowledgeportal.worldbank.org/sites/default/files/2021-05/15724-WB_Kenya%20Country%20Profile-WEB.pdf).
 - FEWS NET, [Agroclimatology data](https://fews.net/data/agroclimatology-data).
 - Terra Range repository: [README](../README.md), [methodology](methodology.md), [pilot configuration](../config/pilot.yaml), [indicator configuration](../config/indicators.yaml), [data sources](../config/sources.yaml), and [last-mile delivery design](../last_mile.md).

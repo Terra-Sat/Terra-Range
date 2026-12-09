@@ -22,3 +22,4 @@ Thumbs.db
 *.log
 build/
 dist/
+/backend/staticfiles/

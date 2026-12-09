@@ -6,6 +6,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+ENV DJANGO_SETTINGS_MODULE=config.settings_production
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gdal-bin libgeos-dev \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --upgrade pip && pip install -r ./backend/requirements.txt
 
@@ -13,4 +19,4 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["python", "backend/manage.py", "runserver", "0.0.0.0:8000"]
+CMD ["sh", "-c", "python backend/manage.py collectstatic --noinput && exec gunicorn config.wsgi:application --chdir backend --bind 0.0.0.0:${PORT:-8000} --workers 2 --access-logfile - --error-logfile -"]
