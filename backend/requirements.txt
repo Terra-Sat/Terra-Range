@@ -4,6 +4,10 @@ django-environ
 pandas>=2.0
 statsmodels>=0.14
 requests>=2.31
+<<<<<<< HEAD
 gunicorn>=23.0,<24
 whitenoise>=6.8,<7
 Pillow>=10.0
+=======
+gunicorn>=22.0
+>>>>>>> 184115d7e1579a2d5e7fb8c4f3eda93b73453643
