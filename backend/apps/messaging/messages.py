@@ -37,7 +37,7 @@ _LOCATION_TEXT = {
         "back": "BACK to go one step back",
         "unlisted": "0 if {name} is as close as you can say",
         "sorry": "Sorry, we did not understand that.",
-        "saved": "Terra Range: thank you. You are registered for {label}. Reply STATUS for conditions, LOCATION to change it, STOP to opt out.",
+        "saved": "Terra Range: registered for {label}. TREND=summary; STATUS=conditions; LOCATION=change; STOP=opt out.",
     },
     "sw": {
         "ask": "Terra Range: uko {level} gani? Jibu kwa nambari:",
@@ -45,7 +45,7 @@ _LOCATION_TEXT = {
         "back": "NYUMA kurudi nyuma",
         "unlisted": "0 ikiwa {name} ndio eneo la karibu zaidi",
         "sorry": "Samahani, hatukuelewa.",
-        "saved": "Terra Range: asante. Umesajiliwa kwa {label}. Jibu HALI kwa hali ya sasa, ENEO kubadilisha, ACHA kujiondoa.",
+        "saved": "Terra Range: asante. Umesajiliwa kwa {label}. TREND=muhtasari; HALI=sasa; ENEO=badili; ACHA=acha SMS.",
     },
 }
 
@@ -74,3 +74,51 @@ def render_location_prompt(language, *, level, options, more=False, back=False, 
 
 def render_location_saved(language, label):
     return _text(language)["saved"].format(label=label)
+
+
+_WHATSAPP_TEXT = {
+    "en": {
+        "menu": (
+            "Terra Range: selected ward: {label}. "
+            "Reply TREND for a pasture summary, LOCATION to change ward, or HELP."
+        ),
+        "ward_required": (
+            "Terra Range: please select a ward before requesting pasture summaries. "
+            "Reply LOCATION to choose a ward."
+        ),
+        "locations_unavailable": "Terra Range: ward selection is temporarily unavailable. Please try again later.",
+        "summary_unavailable": "Terra Range: pasture summaries are temporarily unavailable. Please try again later.",
+    },
+    "sw": {
+        "menu": (
+            "Terra Range: wadi uliyochagua: {label}. "
+            "Jibu TREND kwa muhtasari wa malisho, ENEO kubadilisha wadi, au MSAADA."
+        ),
+        "ward_required": (
+            "Terra Range: tafadhali chagua wadi kabla ya kuomba muhtasari wa malisho. "
+            "Jibu ENEO kuchagua wadi."
+        ),
+        "locations_unavailable": "Terra Range: uchaguzi wa wadi haupatikani kwa sasa. Tafadhali jaribu tena baadaye.",
+        "summary_unavailable": "Terra Range: muhtasari wa malisho haupatikani kwa sasa. Tafadhali jaribu tena baadaye.",
+    },
+}
+
+
+def _whatsapp_text(language, key):
+    return (_WHATSAPP_TEXT.get(language) or _WHATSAPP_TEXT["en"])[key]
+
+
+def render_whatsapp_menu(language, label):
+    return _whatsapp_text(language, "menu").format(label=label)
+
+
+def render_whatsapp_ward_required(language):
+    return _whatsapp_text(language, "ward_required")
+
+
+def render_whatsapp_locations_unavailable(language):
+    return _whatsapp_text(language, "locations_unavailable")
+
+
+def render_whatsapp_summary_unavailable(language):
+    return _whatsapp_text(language, "summary_unavailable")

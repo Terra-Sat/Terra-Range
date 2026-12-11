@@ -8,6 +8,13 @@ from django.core.management import call_command
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
 from . import indicator_views, water_views
+from .models import WardIndicator
+from .services import (
+    PastureTrendPoint,
+    WardPastureSummary,
+    format_ward_pasture_summary,
+    get_ward_pasture_summary,
+)
 from .views import trend_report_poc
 
 
@@ -117,3 +124,170 @@ class TrendReportContractTests(SimpleTestCase):
         self.assertEqual(body["management_report"], "Pasture health management brief")
         self.assertGreater(len(body["series"]), 0)
         self.assertLess(body["series"][0]["value"], 100)
+
+
+class WardPastureSummaryTests(TestCase):
+    def add_indicator(self, ward_code, indicator, period_start, value, valid_fraction=None):
+        return WardIndicator.objects.create(
+            ward_code=ward_code,
+            indicator=indicator,
+            period_start=period_start,
+            value=value,
+            valid_fraction=valid_fraction,
+            source="test",
+            methodology_version="test",
+        )
+
+    def test_summary_is_scoped_to_one_ward_and_returns_change_and_coverage(self):
+        for month, vci, ndvi, rain in (
+            (1, 40.0, 0.4, 80.0),
+            (2, 50.0, 0.5, 100.0),
+            (3, 60.0, 0.6, 120.0),
+        ):
+            period = date(2024, month, 1)
+            self.add_indicator("WARD-A", "vci", period, vci, 0.8)
+            self.add_indicator("WARD-A", "ndvi", period, ndvi, 0.6)
+            self.add_indicator("WARD-A", "rain_pon3", period, rain)
+        self.add_indicator("WARD-B", "vci", date(2024, 3, 1), 0.0, 1.0)
+        self.add_indicator("WARD-A", "rain_spi3", date(2024, 3, 1), 10000.0)
+
+        result = get_ward_pasture_summary("WARD-A")
+
+        self.assertEqual(result.status, "ready")
+        self.assertEqual(result.ward_code, "WARD-A")
+        self.assertEqual([point.month for point in result.series], ["2024-01", "2024-02", "2024-03"])
+        self.assertEqual(result.latest.month, "2024-03")
+        self.assertEqual(result.latest.value, 70.5)
+        self.assertEqual(result.previous.month, "2024-02")
+        self.assertEqual(result.change, 9.25)
+        self.assertEqual(result.direction, "up")
+        self.assertEqual(result.latest.data_coverage_percent, 70.0)
+
+    def test_no_rows_for_the_selected_ward_does_not_fall_back_to_other_wards(self):
+        self.add_indicator("WARD-B", "vci", date(2024, 3, 1), 70.0, 0.9)
+        self.add_indicator("WARD-B", "vci", date(2024, 4, 1), 75.0, 0.9)
+
+        result = get_ward_pasture_summary("WARD-A")
+
+        self.assertEqual(result.status, "not_enough_data")
+        self.assertEqual(result.reason, "no_pasture_data")
+        self.assertEqual(result.series, ())
+        self.assertIsNone(result.latest)
+
+    def test_one_month_is_not_reported_as_a_trend_and_rainfall_only_month_is_ignored(self):
+        self.add_indicator("WARD-A", "vci", date(2024, 1, 1), 55.0, 0.8)
+        self.add_indicator("WARD-A", "rain_pon3", date(2024, 2, 1), 120.0)
+
+        result = get_ward_pasture_summary("WARD-A")
+
+        self.assertEqual(result.status, "not_enough_data")
+        self.assertEqual(result.reason, "fewer_than_two_months")
+        self.assertEqual([point.month for point in result.series], ["2024-01"])
+        self.assertIsNone(result.change)
+
+    def test_rainfall_only_data_is_not_treated_as_a_pasture_score(self):
+        self.add_indicator("WARD-A", "rain_mm", date(2024, 1, 1), 80.0)
+        self.add_indicator("WARD-A", "rain_mm", date(2024, 2, 1), 100.0)
+
+        result = get_ward_pasture_summary("WARD-A")
+
+        self.assertEqual(result.status, "not_enough_data")
+        self.assertEqual(result.reason, "no_pasture_data")
+        self.assertEqual(result.series, ())
+
+    def test_invalid_ward_codes_are_rejected(self):
+        for ward_code in ("", " WARD-A", "WARD-A ", "X" * 33, None):
+            with self.subTest(ward_code=ward_code), self.assertRaises(ValueError):
+                get_ward_pasture_summary(ward_code)
+
+
+class PastureSummaryFormattingTests(SimpleTestCase):
+    def setUp(self):
+        self.previous = PastureTrendPoint("2024-02", 61.25, 70.0)
+        self.latest = PastureTrendPoint("2024-03", 70.5, 70.0)
+        self.summary = WardPastureSummary(
+            status="ready",
+            ward_code="WARD-A",
+            series=(self.previous, self.latest),
+            latest=self.latest,
+            previous=self.previous,
+            change=9.25,
+            direction="up",
+        )
+
+    def test_free_router_is_used_and_metrics_remain_server_formatted(self):
+        response = MagicMock()
+        response.json.return_value = {
+            "choices": [{"message": {"content": "The pasture signal is improving over recent months."}}]
+        }
+        session = MagicMock()
+        session.post.return_value = response
+
+        text = format_ward_pasture_summary(
+            self.summary,
+            ward_label="Dukana",
+            api_key="test-key",
+            session=session,
+        )
+
+        call = session.post.call_args
+        self.assertEqual(call.args[0], "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual(call.kwargs["json"]["model"], "openrouter/free")
+        self.assertIn("The pasture signal is improving", text)
+        self.assertIn("Latest score 70.5/100 (2024-03)", text)
+        self.assertIn("change +9.2 points since 2024-02", text)
+        self.assertIn("data coverage 70%", text)
+
+    def test_missing_key_uses_deterministic_text_without_calling_openrouter(self):
+        session = MagicMock()
+
+        text = format_ward_pasture_summary(
+            self.summary,
+            ward_label="Dukana",
+            api_key="",
+            session=session,
+        )
+
+        session.post.assert_not_called()
+        self.assertIn("Latest score 70.5/100 (2024-03)", text)
+        self.assertIn("improved 9.2 points since 2024-02", text)
+
+    def test_openrouter_failure_falls_back_to_deterministic_text(self):
+        import requests
+
+        session = MagicMock()
+        session.post.side_effect = requests.Timeout()
+
+        with self.assertLogs("apps.geography.services", level="WARNING"):
+            text = format_ward_pasture_summary(
+                self.summary,
+                ward_label="Dukana",
+                api_key="test-key",
+                session=session,
+            )
+
+        self.assertIn("Latest score 70.5/100 (2024-03)", text)
+        self.assertIn("improved 9.2 points since 2024-02", text)
+
+    def test_insufficient_data_never_calls_openrouter(self):
+        session = MagicMock()
+        summary = WardPastureSummary(
+            status="not_enough_data",
+            ward_code="WARD-A",
+            series=(self.latest,),
+            latest=self.latest,
+            previous=None,
+            change=None,
+            direction=None,
+            reason="fewer_than_two_months",
+        )
+
+        text = format_ward_pasture_summary(
+            summary,
+            ward_label="Dukana",
+            api_key="test-key",
+            session=session,
+        )
+
+        session.post.assert_not_called()
+        self.assertIn("not enough monthly pasture data", text)

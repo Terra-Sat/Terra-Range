@@ -2,7 +2,8 @@
 import logging
 from dataclasses import dataclass
 
-from django.db import IntegrityError, transaction
+from django.apps import apps
+from django.db import DatabaseError, IntegrityError, transaction
 from django.utils import timezone
 
 from apps.messaging import location_flow
@@ -10,6 +11,12 @@ from apps.messaging.consent import apply_intent
 from apps.messaging.core.keywords import Intent, parse_intent
 from apps.messaging.core.phone import normalise_ke
 from apps.messaging.enums import Channel, ConsentStatus, Purpose, should_advance
+from apps.messaging.messages import (
+    render_whatsapp_locations_unavailable,
+    render_whatsapp_menu,
+    render_whatsapp_summary_unavailable,
+    render_whatsapp_ward_required,
+)
 from apps.messaging.models import Consent, InboundEvent, OutboundLog, Recipient
 from apps.messaging.sending import send_advisory, send_transactional, send_transactional_text, send_whatsapp
 from apps.messaging.signals import delivery_status_changed
@@ -68,6 +75,41 @@ def _consent_active(recipient, channel):
     return Consent.objects.filter(recipient=recipient, channel=channel, status=ConsentStatus.ACTIVE).exists()
 
 
+def _has_selected_ward(recipient):
+    if not recipient.ward_code:
+        return False
+    if recipient.location_id:
+        return recipient.location.code == recipient.ward_code and recipient.location.level.casefold() == "ward"
+    return True
+
+
+def _ward_label(recipient):
+    return recipient.location.label() if recipient.location_id else recipient.ward_code
+
+
+def _pasture_trend_reply(recipient):
+    if not apps.is_installed("apps.geography"):
+        logger.error("pasture summary requested but apps.geography is not installed")
+        return render_whatsapp_summary_unavailable(recipient.language)
+
+    from apps.geography.services import format_ward_pasture_summary, get_ward_pasture_summary
+
+    try:
+        summary = get_ward_pasture_summary(recipient.ward_code)
+    except ValueError as exc:
+        logger.warning("pasture summary rejected invalid ward code: %s", str(exc))
+        return render_whatsapp_ward_required(recipient.language)
+    except DatabaseError as exc:
+        logger.error("pasture summary query failed: %s", type(exc).__name__)
+        return render_whatsapp_summary_unavailable(recipient.language)
+
+    return format_ward_pasture_summary(
+        summary,
+        ward_label=_ward_label(recipient),
+        language=recipient.language,
+    )
+
+
 def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> HandleResult:
     """Process one inbound message exactly once, however many times the provider delivers it.
 
@@ -79,7 +121,9 @@ def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> Handle
     recipient = None
     reply = None
     status_reply = None
+    status_reference = "status"
     flow_replies = []
+    pasture_trend_requested = False
     with transaction.atomic():
         try:
             with transaction.atomic():  # savepoint, so a duplicate does not poison the outer transaction
@@ -103,6 +147,48 @@ def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> Handle
                     status_reply = build_status_report(recipient)
                 else:
                     outcome = "status_unknown_sender"
+            elif channel == Channel.WHATSAPP and recipient is not None and intent in (Intent.MENU, Intent.TREND):
+                if not consented:
+                    outcome, reply = "insight_needs_consent", Purpose.HELP
+                elif recipient.awaiting_location:
+                    question = location_flow.reask(recipient)
+                    outcome = "ward_selection_repeated"
+                    flow_replies = [question] if question else []
+                elif not _has_selected_ward(recipient):
+                    first_question = location_flow.start(recipient)
+                    if first_question is None:
+                        outcome = "locations_unavailable"
+                        status_reply = render_whatsapp_locations_unavailable(recipient.language)
+                        status_reference = "menu"
+                    else:
+                        outcome = "ward_selection_started"
+                        flow_replies = [first_question]
+                elif intent == Intent.MENU:
+                    outcome = "menu_requested"
+                    status_reply = render_whatsapp_menu(recipient.language, _ward_label(recipient))
+                    status_reference = "menu"
+                else:
+                    outcome = "trend_requested"
+                    status_reference = "pasture-trend"
+                    pasture_trend_requested = True
+            elif channel == Channel.SMS and recipient is not None and intent == Intent.TREND:
+                if not consented:
+                    outcome, reply = "insight_needs_consent", Purpose.HELP
+                elif recipient.awaiting_location:
+                    question = location_flow.reask(recipient)
+                    outcome = "ward_selection_repeated"
+                    flow_replies = [question] if question else []
+                elif not _has_selected_ward(recipient):
+                    first_question = location_flow.start(recipient)
+                    if first_question is None:
+                        outcome, reply = "locations_unavailable", Purpose.HELP
+                    else:
+                        outcome = "ward_selection_started"
+                        flow_replies = [first_question]
+                else:
+                    outcome = "trend_requested"
+                    status_reference = f"pasture-trend:{event.pk}"
+                    pasture_trend_requested = True
             elif intent == Intent.LOCATION:
                 if recipient is None:
                     outcome = "unknown_sender"
@@ -133,7 +219,10 @@ def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> Handle
                 outcome, reply = result.outcome, result.reply
                 if intent == Intent.STOP:
                     location_flow.cancel(recipient)
-                elif result.outcome == "active" and recipient.location_id is None:
+                elif result.outcome == "active" and (
+                    (channel == Channel.WHATSAPP and not _has_selected_ward(recipient))
+                    or (channel != Channel.WHATSAPP and recipient.location_id is None)
+                ):
                     first_question = location_flow.start(recipient)
                     if first_question is not None:
                         flow_replies = [first_question]
@@ -147,20 +236,37 @@ def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> Handle
         event.save()
 
     # Replies go out after the commit, so a duplicate delivery can never trigger a second reply.
+    if phone and recipient and pasture_trend_requested:
+        status_reply = _pasture_trend_reply(recipient)
     if phone and recipient:
         if status_reply:
             if channel == Channel.WHATSAPP:
-                send_whatsapp(recipient, status_reply, reference="status")
+                send_whatsapp(recipient, status_reply, reference=status_reference)
             else:
-                send_advisory(recipient, status_reply, reference="status")
+                send_advisory(recipient, status_reply, reference=status_reference)
     if phone and reply:
-        send_transactional(
-            purpose=reply, phone=phone, recipient=recipient,
-            language=recipient.language if recipient else "en", channel=channel,
-        )
+        if channel == Channel.WHATSAPP and reply == Purpose.WELCOME and recipient and _has_selected_ward(recipient):
+            send_transactional_text(
+                purpose=reply,
+                body=render_whatsapp_menu(recipient.language, _ward_label(recipient)),
+                phone=phone,
+                recipient=recipient,
+                channel=channel,
+            )
+        else:
+            send_transactional(
+                purpose=reply, phone=phone, recipient=recipient,
+                language=recipient.language if recipient else "en", channel=channel,
+            )
     for flow_reply in flow_replies:
+        body = flow_reply.body
+        if channel == Channel.WHATSAPP and flow_reply.purpose == Purpose.LOCATION_CONFIRMATION:
+            if _has_selected_ward(recipient):
+                body = render_whatsapp_menu(recipient.language, _ward_label(recipient))
+            else:
+                body = render_whatsapp_ward_required(recipient.language)
         send_transactional_text(
-            purpose=flow_reply.purpose, body=flow_reply.body, phone=phone, recipient=recipient, channel=channel,
+            purpose=flow_reply.purpose, body=body, phone=phone, recipient=recipient, channel=channel,
         )
     return HandleResult(outcome)
 

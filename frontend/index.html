@@ -782,6 +782,26 @@
         gap: 8px;
         margin: 12px 0 4px;
       }
+      .range-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .range-actions button {
+        padding: 7px 5px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .range-actions button[aria-pressed="true"] { border-color: var(--lc); box-shadow: inset 0 0 0 1px var(--lc); }
+      .range-summary { margin: 8px 0 0; font-size: 12px; }
+      .range-summary dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; margin: 8px 0; }
+      .range-summary dt { color: var(--muted); }
+      .range-summary dd { margin: 0; text-align: right; font-weight: 700; }
+      .range-zones { margin-top: 8px; font-size: 12px; }
+      .range-zones table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+      .range-zones th, .range-zones td { padding: 3px; border-bottom: 1px solid var(--line); text-align: left; }
+      .range-caveat { margin: 8px 0 0; padding: 7px; background: var(--paper); border-left: 3px solid var(--warn); font-size: 12px; }
       .water-stat {
         padding: 10px 10px 8px;
         border: 1px solid var(--line);
@@ -906,6 +926,25 @@
         <ul id="list"></ul>
       </section>
       <section id="indSec"></section>
+
+      <section id="rangelandSec">
+        <h2>Rangeland condition</h2>
+        <div class="range-actions" role="group" aria-label="Rangeland map indicator">
+          <button type="button" id="rangeVciBtn" aria-pressed="false">Vegetation · VCI 3-month</button>
+          <button type="button" id="rangeRainBtn" aria-pressed="false">Rainfall · % normal</button>
+        </div>
+        <div class="range-summary" id="rangeConditionSummary" role="status" aria-live="polite">
+          Loading ward-level condition data…
+        </div>
+        <div class="range-zones" id="rangeZoneSummary"></div>
+        <p class="range-caveat">
+          Satellite vegetation and rainfall indicators are modelled evidence, not field-verified degradation.
+          Low vegetation readings alone do not establish degradation. Interpret them with season, rainfall,
+          vegetation type and local observations.
+        </p>
+        <p class="range-summary">The trend chart below follows the selected ward and indicator. Comparisons use
+          the same calendar month in earlier years where data allow.</p>
+      </section>
 
       <!-- ── Pixel raster layers (VCI / NDVI) ────────────────────────── -->
       <section id="pixSec">
@@ -1941,6 +1980,7 @@
         if (!keepSel) clearSel();
         restyle();
         render();
+        renderRangelandCondition();
         fitAll();
         history.replaceState(null, "", `#${id}${S.constFocus ? "," + S.constFocus : ""}`);
       }
@@ -1952,6 +1992,7 @@
       function clearSel() {
         dropSel();
         trend();
+        renderRangelandCondition();
       }
       function select(level, id) {
         dropSel();
@@ -1961,6 +2002,7 @@
         renderCard();
         renderList();
         trend();
+        renderRangelandCondition();
       }
       function setConstFocus(code) {
         S.constFocus = code;
@@ -2314,6 +2356,7 @@
         },
       };
       const X = { ind: "vci3", p: 0, data: {}, timer: null };
+      let rangeRainError = "";
       let trendC = null,
         rankC = null,
         rankRows = [],
@@ -2374,18 +2417,23 @@
         const periods = [...new Set(rows.map((r) => r.period_start))].sort();
         const pi = new Map(periods.map((d, i) => [d, i])),
           wi = new Map(S.feats.wards.map((f, i) => [f.n.code, i]));
-        const mat = S.feats.wards.map(() => Array(periods.length).fill(null));
+        const mat = S.feats.wards.map(() => Array(periods.length).fill(null)),
+          coverageMat = S.feats.wards.map(() => Array(periods.length).fill(null));
         rows.forEach((r) => {
           const i = wi.get(r.code);
-          if (i != null && r.value != null) mat[i][pi.get(r.period_start)] = r.value;
+          if (i != null) {
+            const p = pi.get(r.period_start);
+            if (r.value != null) mat[i][p] = r.value;
+            if (r.valid_fraction != null) coverageMat[i][p] = r.valid_fraction;
+          }
         });
-        return (X.data[id] = { periods, mat });
+        return (X.data[id] = { periods, mat, coverageMat });
       }
       /* Value per unit at period p; coarser levels are area-weighted ward means (same rule as the API) */
-      function valsAt(level, p) {
+      function valsAt(level, p, D = cur()) {
         const m = new Map(),
-          D = cur(),
           W = S.feats.wards;
+        if (!D) return m;
         if (level === "wards") {
           W.forEach((f, i) => m.set(f.n.code, { v: D.mat[i][p] }));
           return m;
@@ -2405,14 +2453,138 @@
         acc.forEach((a, k) => m.set(k, { v: a.w ? a.s / a.w : null, cov: a.t ? a.w / a.t : 0 }));
         return m;
       }
-      const seriesFor = (level, code) => {
-        const D = cur();
+      const seriesFor = (level, code, D = cur()) => {
         if (!D) return [];
         return D.periods.map((_, p) => {
-          const o = valsAt(level, p).get(code);
+          const o = valsAt(level, p, D).get(code);
           return o ? o.v : null;
         });
       };
+      function conditionTarget() {
+        if (S.sel) {
+          const f = S.feats[S.sel.level][S.sel.id];
+          return f ? { level: S.sel.level, code: f.n.code, label: f.n.name } : null;
+        }
+        const county = S.feats.counties && S.feats.counties[0];
+        return county ? { level: "counties", code: county.n.code, label: county.n.name } : null;
+      }
+      function sameMonthMean(data, level, code, periodIndex) {
+        const period = data && data.periods[periodIndex];
+        if (!period) return null;
+        const year = +period.slice(0, 4), month = period.slice(5, 7);
+        const past = seriesFor(level, code, data).filter((value, i) =>
+          value != null && +data.periods[i].slice(0, 4) < year && data.periods[i].slice(5, 7) === month,
+        );
+        return past.length ? { mean: past.reduce((sum, value) => sum + value, 0) / past.length, years: past.length } : null;
+      }
+      const ecologicalZoneValue = (feature) => {
+        const properties = feature.properties || {};
+        const keys = new Set(["ecologicalzone", "ecozone", "ecologicalzonename", "ecozonename"]);
+        const key = Object.keys(properties).find((name) => keys.has(name.toLowerCase().replace(/[^a-z]/g, "")));
+        const value = key && properties[key];
+        return value == null || String(value).trim() === "" ? null : String(value).trim();
+      };
+      function renderRangelandCondition() {
+        const summary = $("rangeConditionSummary");
+        const zones = $("rangeZoneSummary");
+        if (!summary || !zones) return;
+        $("rangeVciBtn").setAttribute("aria-pressed", String(X.ind === "vci3"));
+        $("rangeRainBtn").setAttribute("aria-pressed", String(X.ind === "rain_pon3"));
+        const D = cur();
+        if (!dataReady || !S.feats.wards || !S.feats.wards.length) {
+          summary.textContent = "Ward boundaries are unavailable. Load the verified boundary layer before mapping condition.";
+          zones.textContent = "Ecological-zone summary is unavailable until verified zone labels are included in boundary data.";
+          return;
+        }
+        if (!D || !D.periods.length) {
+          summary.textContent = "No condition indicator data is loaded. Select VCI or rainfall above; data may still need to be ingested.";
+          zones.textContent = "Ecological zones are summarized from ward boundary attributes when available.";
+          return;
+        }
+        const period = D.periods[X.p];
+        const target = conditionTarget();
+        if (!period || !target) {
+          summary.textContent = "Select a ward or boundary to inspect its condition and coverage.";
+          return;
+        }
+        const point = valsAt(target.level, X.p).get(target.code);
+        const value = point ? point.v : null;
+        const conditionValue = value == null
+          ? "No data"
+          : `${fmt(X.ind, value)}${X.ind === "rain_pon3" ? "% of normal" : " (VCI 0-100)"}`;
+        const sameSeason = sameMonthMean(D, target.level, target.code, X.p);
+        const unitWards = S.feats.wards.filter((f) => {
+          if (target.level === "wards") return f.n.code === target.code;
+          if (target.level === "constituencies") return f.n.parent === target.code;
+          return inScope("wards", f);
+        });
+        const validWards = unitWards.filter((f) => {
+          const i = S.feats.wards.indexOf(f);
+          return D.mat[i] && D.mat[i][X.p] != null;
+        });
+        const fractions = validWards.map((f) => D.coverageMat[S.feats.wards.indexOf(f)]?.[X.p]).filter((v) => v != null);
+        const meanFraction = fractions.length ? fractions.reduce((sum, v) => sum + v, 0) / fractions.length : null;
+        const dataLabel = "Modelled";
+        const unitCoverage = `${validWards.length} of ${unitWards.length} wards with values`;
+        const pixelCoverage = meanFraction == null ? "" : ` · mean valid-pixel coverage ${(meanFraction * 100).toFixed(0)}%`;
+        const comparison = sameSeason
+          ? `${sameSeason.mean.toFixed(IND[X.ind].dec)} same-month mean (${sameSeason.years} earlier period${sameSeason.years === 1 ? "" : "s"})`
+          : "No earlier same-month observations available";
+        const rain = X.data.rain_pon3;
+        let rainContext = rangeRainError || "Rainfall context is loading or unavailable.";
+        if (rain) {
+          const matched = rain.periods.map((date, index) => ({ date, index }))
+            .filter((entry) => entry.date.slice(0, 7) === period.slice(0, 7))
+            .pop();
+          if (matched) {
+            const rainPoint = valsAt(target.level, matched.index, rain).get(target.code);
+            rainContext = rainPoint && rainPoint.v != null
+              ? `Rainfall: ${rainPoint.v.toFixed(0)}% of the same-season normal (${matched.date}).`
+              : `Rainfall: no valid same-season value for ${matched.date}.`;
+          } else rainContext = `Rainfall: no same-month comparison loaded for ${period.slice(0, 7)}.`;
+        }
+        summary.innerHTML = `<b>${esc(target.label)}</b><dl>
+          <dt>Indicator</dt><dd>${esc(IND[X.ind].label)}</dd>
+          <dt>Condition value</dt><dd>${esc(conditionValue)}</dd>
+          <dt>Period</dt><dd>${esc(period)}</dd>
+          <dt>Evidence</dt><dd>${dataLabel}</dd>
+          <dt>Spatial coverage</dt><dd>${esc(unitCoverage)}${esc(pixelCoverage)}</dd>
+          <dt>Same-month comparison</dt><dd>${esc(comparison)}</dd>
+          <dt>Rainfall context</dt><dd>${esc(rainContext)}</dd>
+        </dl>`;
+        const zoneGroups = new Map();
+        S.feats.wards.forEach((f, i) => {
+          if (!inScope("wards", f)) return;
+          const zone = ecologicalZoneValue(f);
+          if (!zone) return;
+          const group = zoneGroups.get(zone) || { sum: 0, area: 0, wards: 0, validWards: 0 };
+          group.wards += 1;
+          const v = D.mat[i] && D.mat[i][X.p];
+          if (v != null) {
+            group.sum += v * (f.n.area || 1);
+            group.area += f.n.area || 1;
+            group.validWards += 1;
+          }
+          zoneGroups.set(zone, group);
+        });
+        if (!zoneGroups.size) {
+          zones.textContent = "Ecological-zone labels are not present in the current ward boundary data; showing ward-level condition only.";
+          return;
+        }
+        const rows = [...zoneGroups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([zone, group]) =>
+          `<tr><td>${esc(zone)}</td><td>${group.area ? (group.sum / group.area).toFixed(IND[X.ind].dec) : "n/a"}</td><td>${group.validWards}/${group.wards}</td></tr>`,
+        ).join("");
+        zones.innerHTML = `<b>Ecological-zone summary</b><table><thead><tr><th>Zone</th><th>${esc(IND[X.ind].label)}</th><th>Ward coverage</th></tr></thead><tbody>${rows}</tbody></table>`;
+      }
+      async function showRangelandIndicator(id) {
+        if (!dataReady) {
+          $("rangeConditionSummary").textContent = "Ward boundaries are not available yet; the indicator cannot be mapped.";
+          return;
+        }
+        if (S.level !== "wards") setLevel("wards", S.sel && S.sel.level === "wards");
+        $("indSel").value = id;
+        await setInd(id);
+      }
 
       function getWardConflictRisk(code) {
         const series = seriesFor("wards", code).filter((v) => v != null);
@@ -2536,6 +2708,8 @@
     <div><div class="dh"><h2>Heatmap: wards over time</h2><small id="hmI" style="color:var(--muted)"></small></div><div class="cv"><canvas id="hm"></canvas></div></div>`;
         if (hasChart()) Chart.defaults.font.family = '"Atkinson Hyperlegible",system-ui,sans-serif';
         $("indSel").onchange = (e) => setInd(e.target.value);
+        $("rangeVciBtn").onclick = () => showRangelandIndicator("vci3");
+        $("rangeRainBtn").onclick = () => showRangelandIndicator("rain_pon3");
         $("conflictToggle").onchange = (e) => {
           S.conflictLayerVisible = !!e.target.checked;
           refresh();
@@ -2600,6 +2774,7 @@
           note.textContent = "No data yet. Run: python manage.py update_indicators";
           ctl.hidden = true;
           showDock(false);
+          renderRangelandCondition();
           refresh();
           return;
         }
@@ -2625,6 +2800,7 @@
       }
 
       function refresh() {
+        renderRangelandCondition();
         if (!mapReady) return;
         paintIndicator();
         const D = cur();
@@ -2872,10 +3048,19 @@
         if (S.dataSource !== "api") {
           $("indNote").textContent = "Indicators need the Django API; boundaries are loaded from static files.";
           showDock(false);
+          renderRangelandCondition();
           return;
         }
         $("indSel").value = X.ind;
         await setInd(X.ind);
+        try {
+          await loadInd("rain_pon3");
+          rangeRainError = "";
+        } catch (e) {
+          rangeRainError = `Rainfall context unavailable: ${e.message}`;
+          console.error("Could not load rainfall context for rangeland condition:", e);
+        }
+        renderRangelandCondition();
       }
 
       async function boot() {
@@ -2946,6 +3131,7 @@
         }
         loadWaterPoints(); /* independent of boundaries; failures are handled inside */
         if (!data) {
+          renderRangelandCondition();
           hideLoader();
           return;
         }

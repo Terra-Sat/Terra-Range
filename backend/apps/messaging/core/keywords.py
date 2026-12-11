@@ -10,6 +10,8 @@ class Intent(str, Enum):
     HELP = "help"
     STATUS = "status"
     LOCATION = "location"
+    MENU = "menu"
+    TREND = "trend"
     UNKNOWN = "unknown"
 
 
@@ -20,7 +22,9 @@ KEYWORDS = {
     Intent.STOP: {"STOP", "ACHA"},
     Intent.HELP: {"HELP", "MSAADA"},
     Intent.STATUS: {"STATUS", "HALI"},
-    Intent.LOCATION: {"LOCATION", "ENEO"},
+    Intent.LOCATION: {"LOCATION", "ENEO", "CHANGE WARD", "CHANGE LOCATION"},
+    Intent.MENU: {"MENU", "MENYU"},
+    Intent.TREND: {"TREND", "PASTURE", "MALISHO"},
 }
 
 # Words that only mean something while a person is answering the location question.

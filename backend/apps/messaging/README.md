@@ -117,6 +117,12 @@ live settings are mixed. `python manage.py check --deploy` shows the same proble
 The service runs on its own: its own settings module (`config.settings_messaging`), only PostgreSQL, none of the
 mapping or data-pipeline code.
 
+This standalone profile is suitable for the messaging flows, but does not install `apps.geography` and therefore
+cannot serve WhatsApp `TREND` pasture summaries. The repository's production web image uses
+`config.settings_production`, which installs geography and uses the PostGIS-backed `DATABASE_URL`; use that
+deployment for the WhatsApp insight flow. A `TREND` request does not create or renew consent, and its reply is
+still sent only through the existing active-WhatsApp-consent gate. Proactive WhatsApp advisories remain gated too.
+
 ```bash
 # 1. Install (Python 3.11+)
 cd backend

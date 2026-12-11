@@ -1,6 +1,8 @@
 """Settings for running the messaging service on its own (registration, consent, SMS webhooks).
 
 It needs only a PostgreSQL database (no PostGIS) and none of the mapping or data-pipeline code.
+It does not install ``apps.geography`` and cannot serve WhatsApp pasture summaries. Use
+``config.settings_production`` for the full service, which needs the PostGIS-backed geography data.
 Everything comes from environment variables or the repo-root .env file; nothing secret lives here.
 
     DJANGO_SETTINGS_MODULE=config.settings_messaging gunicorn config.wsgi

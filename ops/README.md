@@ -8,6 +8,11 @@ serves Django through Gunicorn. The image includes GDAL and GEOS runtime
 libraries required by Django's PostGIS backend. Do not use the development
 `runserver` command for a public deployment.
 
+This is also the required settings profile for WhatsApp pasture summaries: it
+installs `apps.geography` and reads the ward indicators from the PostGIS-backed
+`DATABASE_URL`. Do not deploy the webhook with `config.settings_messaging`,
+which intentionally omits geography for the standalone messaging service.
+
 Configure these environment variables on the hosting service:
 
 - `DATABASE_URL`: the managed PostgreSQL/PostGIS connection URL.

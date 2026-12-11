@@ -20,6 +20,7 @@ from django.db import OperationalError, ProgrammingError, connection
 from django.http import Http404, JsonResponse
 
 from .models import WardIndicator
+from .services import build_pasture_health_series
 
 OPENROUTER_MODELS = [
     "openai/gpt-oss-20b",
@@ -121,33 +122,6 @@ def _build_monthly_series(records):
         {"month": month, "value": round(sum(values) / len(values), 4)}
         for month, values in sorted(monthly.items())
     ]
-
-
-def _build_pasture_health_series(records):
-    """Build a pasture-health score from VCI, NDVI, and rainfall signal when
-    the raw indicator table does not store a dedicated pasture-health field."""
-    monthly = {}
-    for record in records:
-        month = record["period_start"].strftime("%Y-%m")
-        indicator = record["indicator"]
-        if indicator in {"vci", "vci3", "ndvi", "rain_pon3", "rain_mm"}:
-            monthly.setdefault(month, {})[indicator] = float(record["value"])
-
-    series = []
-    for month, values in sorted(monthly.items()):
-        vci = values.get("vci", values.get("vci3"))
-        ndvi = values.get("ndvi")
-        rain_pct = values.get("rain_pon3")
-        if rain_pct is None and "rain_mm" in values:
-            rain_mm = values["rain_mm"]
-            rain_pct = max(0.0, min(200.0, (rain_mm / 80.0) * 100.0))
-
-        vci_score = 50.0 if vci is None else max(0.0, min(100.0, float(vci)))
-        ndvi_score = 50.0 if ndvi is None else max(0.0, min(100.0, (float(ndvi) / 0.8) * 100.0 if ndvi > 0 else 25.0))
-        rain_score = 50.0 if rain_pct is None else max(0.0, min(100.0, float(rain_pct)))
-        pasture_score = (0.55 * vci_score) + (0.30 * ndvi_score) + (0.15 * rain_score)
-        series.append({"month": month, "value": round(max(0.0, min(100.0, pasture_score)), 4)})
-    return series
 
 
 def _seasonal_three_month_forecast(series):
@@ -526,7 +500,7 @@ def trend_report_poc(request):
             records = list(queryset.order_by("period_start").values("indicator", "period_start", "value")[:5000])
             if not records:
                 raise ValueError("No pasture health inputs available for the requested ward and date range")
-            series = _build_pasture_health_series(records)
+            series = build_pasture_health_series(records)
         else:
             queryset = WardIndicator.objects.filter(value__isnull=False, indicator=indicator_key)
             if ward_code:

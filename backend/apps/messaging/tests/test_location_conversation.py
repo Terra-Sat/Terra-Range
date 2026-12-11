@@ -51,6 +51,7 @@ def test_answering_the_questions_registers_the_ward(tree):
     say("1")
     say("sololo")
     assert "registered for Sololo, Moyale, Marsabit" in last_body()
+    assert "TREND=summary" in last_body()
     recipient = person()
     assert recipient.ward_code == "W-SOLOLO" and recipient.location == tree["sololo"]
     assert recipient.awaiting_location is False
@@ -62,6 +63,61 @@ def test_location_messages_are_logged_as_transactional_with_their_own_purposes(t
     purposes = set(OutboundLog.objects.values_list("purpose", flat=True))
     assert Purpose.LOCATION_PROMPT in purposes
     assert set(OutboundLog.objects.filter(purpose=Purpose.LOCATION_PROMPT).values_list("message_class", flat=True)) == {MessageClass.TRANSACTIONAL}
+
+
+def test_sms_trend_returns_the_selected_wards_summary_for_each_request(tree, monkeypatch):
+    recipient = Recipient.objects.create(phone=PHONE, location=tree["dukana"], ward_code=tree["dukana"].code)
+    join_and_confirm()
+
+    def summary_reply(selected_recipient):
+        assert selected_recipient.ward_code == "W-DUKANA"
+        return "Pasture trend summary for Dukana."
+
+    monkeypatch.setattr("apps.messaging.inbound._pasture_trend_reply", summary_reply)
+    sent_before_requests = len(FakeSmsProvider.outbox)
+
+    say("TREND")
+    say("TREND")
+
+    assert FakeSmsProvider.outbox[-2].body == "Pasture trend summary for Dukana."
+    assert FakeSmsProvider.outbox[-1].body == "Pasture trend summary for Dukana."
+    assert len(FakeSmsProvider.outbox) == sent_before_requests + 2
+    trend_logs = OutboundLog.objects.filter(recipient=recipient, reference__startswith="pasture-trend:")
+    assert trend_logs.count() == 2
+    assert set(trend_logs.values_list("message_class", flat=True)) == {MessageClass.ADVISORY}
+    assert set(trend_logs.values_list("purpose", flat=True)) == {Purpose.ADVISORY}
+    assert Consent.objects.get(recipient=recipient, channel=Channel.SMS).status == ConsentStatus.ACTIVE
+
+
+def test_sms_trend_without_active_consent_does_not_build_or_send_the_summary(tree, monkeypatch):
+    recipient = Recipient.objects.create(phone=PHONE, location=tree["dukana"], ward_code=tree["dukana"].code)
+    monkeypatch.setattr(
+        "apps.messaging.inbound._pasture_trend_reply",
+        lambda selected_recipient: pytest.fail("summary must not be built without active SMS consent"),
+    )
+
+    say("TREND")
+
+    assert not Consent.objects.filter(recipient=recipient, channel=Channel.SMS).exists()
+    assert not OutboundLog.objects.filter(reference__startswith="pasture-trend:").exists()
+    assert OutboundLog.objects.filter(
+        recipient=recipient, message_class=MessageClass.TRANSACTIONAL, purpose=Purpose.HELP
+    ).exists()
+
+
+def test_sms_trend_after_stop_does_not_bypass_the_advisory_gate(tree, monkeypatch):
+    recipient = Recipient.objects.create(phone=PHONE, location=tree["dukana"], ward_code=tree["dukana"].code)
+    join_and_confirm()
+    say("STOP")
+    monkeypatch.setattr(
+        "apps.messaging.inbound._pasture_trend_reply",
+        lambda selected_recipient: "This requested summary is not sent after opt-out.",
+    )
+
+    say("TREND")
+
+    assert Consent.objects.get(recipient=recipient, channel=Channel.SMS).status == ConsentStatus.WITHDRAWN
+    assert not OutboundLog.objects.filter(reference__startswith="pasture-trend:").exists()
 
 
 def test_replies_before_consent_are_ignored(tree):
@@ -184,6 +240,151 @@ def test_a_whatsapp_yes_grants_whatsapp_consent_only(whatsapp, tree):
     assert statuses == {Channel.WHATSAPP: ConsentStatus.ACTIVE}  # no SMS consent was created or granted
     assert set(OutboundLog.objects.values_list("provider", flat=True)) == {"fake"}
     assert "which county" in last_body()
+
+
+def test_whatsapp_location_selection_finishes_with_ward_menu(whatsapp, tree):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("sololo", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    assert person().location == tree["sololo"]
+    assert person().ward_code == "W-SOLOLO"
+    assert "selected ward: Sololo, Moyale, Marsabit" in last_body()
+    assert "TREND" in last_body() and "LOCATION" in last_body()
+
+
+def test_whatsapp_menu_and_trend_require_a_saved_ward(whatsapp, tree):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert person().awaiting_location is True
+
+    say("TREND", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert person().awaiting_location is True
+    assert "which county" in last_body()
+    assert "not available yet" not in last_body()
+
+
+def test_whatsapp_trend_command_builds_reply_for_the_saved_ward(whatsapp, tree, monkeypatch):
+    recipient = Recipient.objects.create(phone=PHONE)
+    recipient.location = tree["dukana"]
+    recipient.ward_code = tree["dukana"].code
+    recipient.save(update_fields=["location", "ward_code"])
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    def summary_reply(selected_recipient):
+        assert selected_recipient.ward_code == "W-DUKANA"
+        return "Pasture trend summary for Dukana."
+
+    monkeypatch.setattr("apps.messaging.inbound._pasture_trend_reply", summary_reply)
+    say("MENU", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert "selected ward: Dukana, North Horr, Marsabit" in last_body()
+    assert "TREND" in last_body()
+
+    say("TREND", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert last_body() == "Pasture trend summary for Dukana."
+    assert person().location == tree["dukana"]
+    trend_log = OutboundLog.objects.get(reference="pasture-trend")
+    assert trend_log.message_class == MessageClass.ADVISORY
+    assert trend_log.purpose == Purpose.ADVISORY
+    assert Consent.objects.get(recipient=person(), channel=Channel.WHATSAPP).status == ConsentStatus.ACTIVE
+
+
+def test_whatsapp_trend_without_consent_does_not_grant_consent_or_send_a_summary(whatsapp, tree, monkeypatch):
+    recipient = Recipient.objects.create(phone=PHONE, location=tree["dukana"], ward_code=tree["dukana"].code)
+    monkeypatch.setattr(
+        "apps.messaging.inbound._pasture_trend_reply",
+        lambda selected_recipient: pytest.fail("summary must not be built without active WhatsApp consent"),
+    )
+
+    say("TREND", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    assert not Consent.objects.filter(recipient=recipient, channel=Channel.WHATSAPP).exists()
+    assert not OutboundLog.objects.filter(reference="pasture-trend").exists()
+    assert OutboundLog.objects.filter(
+        recipient=recipient, message_class=MessageClass.TRANSACTIONAL, purpose=Purpose.HELP
+    ).exists()
+
+
+def test_whatsapp_trend_after_stop_does_not_bypass_the_advisory_gate(whatsapp, tree, monkeypatch):
+    recipient = Recipient.objects.create(phone=PHONE, location=tree["dukana"], ward_code=tree["dukana"].code)
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("STOP", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    monkeypatch.setattr(
+        "apps.messaging.inbound._pasture_trend_reply",
+        lambda selected_recipient: "This requested summary is not sent after opt-out.",
+    )
+
+    say("TREND", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    consent = Consent.objects.get(recipient=recipient, channel=Channel.WHATSAPP)
+    assert consent.status == ConsentStatus.WITHDRAWN
+    assert not OutboundLog.objects.filter(reference="pasture-trend").exists()
+
+
+def test_whatsapp_rejects_an_area_above_ward_for_pasture_menu(whatsapp, tree):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("0", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert person().location == tree["marsabit"]
+
+    say("TREND", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert person().awaiting_location is True
+    assert "which county" in last_body()
+
+
+def test_whatsapp_change_ward_restarts_location_selection(whatsapp, tree):
+    recipient = Recipient.objects.create(phone=PHONE)
+    recipient.location = tree["dukana"]
+    recipient.ward_code = tree["dukana"].code
+    recipient.save(update_fields=["location", "ward_code"])
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    say("CHANGE WARD", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert person().awaiting_location is True
+    assert person().location == tree["dukana"]
+    assert "which county" in last_body()
+
+
+def test_whatsapp_change_ward_saves_the_new_ward_and_updates_menu(whatsapp, tree):
+    recipient = Recipient.objects.create(phone=PHONE)
+    recipient.location = tree["dukana"]
+    recipient.ward_code = tree["dukana"].code
+    recipient.save(update_fields=["location", "ward_code"])
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    say("CHANGE WARD", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("2", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    recipient.refresh_from_db()
+    assert recipient.location == tree["sololo"]
+    assert recipient.ward_code == tree["sololo"].code
+    assert "selected ward: Sololo, Moyale, Marsabit" in last_body()
+
+
+def test_duplicate_whatsapp_menu_event_does_not_send_twice(whatsapp, tree):
+    recipient = Recipient.objects.create(phone=PHONE)
+    recipient.location = tree["dukana"]
+    recipient.ward_code = tree["dukana"].code
+    recipient.save(update_fields=["location", "ward_code"])
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    message = InboundMessage(provider_event_id="duplicate-menu", sender=PHONE, text="MENU", occurred_at=None)
+
+    first = handle_inbound_sms(message, channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    sent = len(FakeSmsProvider.outbox)
+    second = handle_inbound_sms(message, channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    assert first.duplicate is False and second.duplicate is True
+    assert len(FakeSmsProvider.outbox) == sent
 
 
 def test_whatsapp_stop_does_not_withdraw_sms_consent(whatsapp, tree):
