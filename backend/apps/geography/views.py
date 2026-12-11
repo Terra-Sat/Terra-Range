@@ -8,6 +8,7 @@ checking your real columns with:
     WHERE table_schema = 'public' AND table_name = 'wards';
 """
 import base64
+import html
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from django.conf import settings
 from django.db import OperationalError, ProgrammingError, connection
 from django.http import Http404, JsonResponse
 
-from .models import WardIndicator
+from .models import ClimateIndex, SeasonalOutlook, WardIndicator, WardStat, WaterPoint
 from .services import build_pasture_health_series
 
 OPENROUTER_MODELS = [
@@ -224,29 +225,33 @@ def _build_chart_svg(series, forecast):
     def y_for(value):
         return padding_top + plot_h - ((value - min_value) / (max_value - min_value)) * plot_h
 
-    series_points = [(x_for(i, len(series)), y_for(v)) for i, v in enumerate(values)]
-    series_path = " ".join(f"{round(x, 2)},{round(y, 2)}" for x, y in series_points)
-
     forecast_points = forecast.get("next_3_months") or []
+    timeline_size = max(len(series) + len(forecast_points), 1)
+    series_points = [(x_for(i, timeline_size), y_for(v)) for i, v in enumerate(values)]
+    series_path = " ".join(f"{round(x, 2)},{round(y, 2)}" for x, y in series_points)
     future_x = []
     future_y = []
     if forecast_points:
-        future_x = [x_for(len(series) + i, max(len(series) + len(forecast_points), 1)) for i in range(len(forecast_points))]
+        future_x = [x_for(len(series) + i, timeline_size) for i in range(len(forecast_points))]
         future_y = [y_for(float(v)) for v in forecast_points]
     future_path = " ".join(f"{round(x, 2)},{round(y, 2)}" for x, y in zip(future_x, future_y))
 
     y_axis = "\n".join(
         f'<line x1="{padding_left}" y1="{y}" x2="{width - padding_right}" y2="{y}" stroke="#e5e7eb" stroke-width="1" />'
-        for y in [padding_top + i * (plot_h / 4) for i in range(5)]
+        f'<text x="{padding_left - 6}" y="{y + 3}" text-anchor="end" font-size="9" fill="#64748b">{max_value - i * (max_value - min_value) / 4:.1f}</text>'
+        for i, y in enumerate([padding_top + i * (plot_h / 4) for i in range(5)])
     )
     x_ticks = []
     for i in range(len(series)):
-        x = x_for(i, len(series))
-        label = series[i]["month"][-2:]
+        x = x_for(i, timeline_size)
+        label = series[i]["month"][5:7] + "/" + series[i]["month"][2:4]
         x_ticks.append(
             f'<line x1="{x}" y1="{height - padding_bottom}" x2="{x}" y2="{height - padding_bottom + 6}" stroke="#94a3b8" stroke-width="1" />'
-            f'<text x="{x}" y="{height - 10}" text-anchor="middle" font-size="10" fill="#475569">{label}</text>'
+            f'<text x="{x}" y="{height - 10}" text-anchor="middle" font-size="8" fill="#475569">{label}</text>'
         )
+    for i in range(len(forecast_points)):
+        x = future_x[i]
+        x_ticks.append(f'<text x="{x}" y="{height - 10}" text-anchor="middle" font-size="8" fill="#9a6700">+{i + 1}</text>')
     x_ticks_html = "".join(x_ticks)
     forecast_polyline = (
         f'<polyline fill="none" stroke="#f59e0b" stroke-width="2.5" points="{future_path}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 6" />'
@@ -261,7 +266,7 @@ def _build_chart_svg(series, forecast):
       <line x1="{padding_left}" y1="{height - padding_bottom}" x2="{width - padding_right}" y2="{height - padding_bottom}" stroke="#334155" stroke-width="1.2" />
       <line x1="{padding_left}" y1="{padding_top}" x2="{padding_left}" y2="{height - padding_bottom}" stroke="#334155" stroke-width="1.2" />
       <text x="{width / 2}" y="{height - 2}" text-anchor="middle" font-size="12" fill="#475569">Month</text>
-      <text x="18" y="{height / 2}" transform="rotate(-90 18 {height / 2})" font-size="12" fill="#475569" text-anchor="middle">Value</text>
+      <text x="18" y="{height / 2}" transform="rotate(-90 18 {height / 2})" font-size="12" fill="#475569" text-anchor="middle">Indicator value</text>
       <text x="{padding_left}" y="16" font-size="12" fill="#2563eb">Historical</text>
       <text x="{padding_left + 90}" y="16" font-size="12" fill="#f59e0b">Forecast</text>
     </svg>'''
@@ -282,6 +287,357 @@ def _chart_payload(series, forecast):
     }
 
 
+REPORT_FACTORS = {
+    "vci3": ("Vegetation condition (VCI 3-month)", "index", "low"),
+    "ndvi": ("Vegetation greenness (NDVI)", "index", "low"),
+    "rain_pon3": ("Rainfall vs normal (3-month)", "% of normal", "low"),
+    "rain_spi3": ("Rainfall anomaly (SPI 3-month)", "standard deviations", "low"),
+    "rain_mm": ("Rainfall", "mm", "low"),
+    "era5_soil_water_l1": ("Top-layer soil water", "m³/m³", "low"),
+    "era5_soil_water_l2": ("Root-zone soil water", "m³/m³", "low"),
+    "era5_temp_2m": ("Air temperature", "K", "high"),
+    "pwr_precip": ("NASA POWER precipitation", "mm", "low"),
+    "lst_day_k": ("Land-surface temperature", "K", "high"),
+}
+
+
+def _report_factor_analysis(ward_code, start_date, end_date, selected_indicator, selected_series):
+    """Compare available signals in their own units and keep missingness explicit."""
+    observations = []
+    monthly_rows = {}
+    for slug, (label, units, adverse_direction) in REPORT_FACTORS.items():
+        query = WardIndicator.objects.filter(indicator=slug, value__isnull=False)
+        if ward_code:
+            query = query.filter(ward_code=ward_code)
+        if start_date:
+            query = query.filter(period_start__gte=start_date)
+        if end_date:
+            query = query.filter(period_start__lte=end_date)
+        records = list(query.order_by("period_start").values("period_start", "value", "source")[:5000])
+        if not records:
+            continue
+        monthly = _build_monthly_series(records)
+        monthly_rows[slug] = monthly[-12:]
+        latest = monthly[-1]
+        previous = monthly[-2] if len(monthly) > 1 else None
+        change = round(latest["value"] - previous["value"], 4) if previous else None
+        observations.append({
+            "id": slug, "factor": label, "value": latest["value"], "units": units,
+            "period": latest["month"], "change": change,
+            "change_period": previous["month"] if previous else None,
+            "direction": "worsening" if change is not None and ((change < 0 and adverse_direction == "low") or (change > 0 and adverse_direction == "high"))
+                        else "improving" if change is not None and ((change > 0 and adverse_direction == "low") or (change < 0 and adverse_direction == "high"))
+                        else "little_change" if change is not None else "insufficient_history",
+            "source": sorted({r["source"] for r in records if r.get("source")})[-1] if records else "unknown",
+            "observations": len(monthly), "status": "Observed" if slug in {"ndvi", "rain_mm", "era5_soil_water_l1", "era5_soil_water_l2", "era5_temp_2m", "pwr_precip", "lst_day_k"} else "Derived",
+        })
+
+    # Add static population and water context without treating either as a live condition.
+    stats_query = WardStat.objects.exclude(value__isnull=True)
+    if ward_code:
+        stats_query = stats_query.filter(ward_code=ward_code)
+    static = list(stats_query.values("stat", "value", "source", "reference_year"))
+    cutoff_year = end_date.year if end_date else datetime.utcnow().year
+    population_rows = [r for r in static if re.fullmatch(r"pop_\d{4}", r["stat"]) and int(r["stat"][4:]) <= cutoff_year]
+    if population_rows:
+        pop_year = max(int(r["stat"][4:]) for r in population_rows)
+        pop_total = sum(r["value"] for r in population_rows if int(r["stat"][4:]) == pop_year)
+        area_rows = [r for r in static if r["stat"] == "ward_area_km2"]
+        area_total = sum(r["value"] for r in area_rows) if area_rows else None
+        observations.append({"id": "population", "factor": "Estimated population", "value": round(pop_total),
+                            "units": "people", "period": str(pop_year), "change": None,
+                            "direction": "context_only", "source": "WorldPop", "observations": len(population_rows),
+                            "status": "Estimated"})
+        if area_total:
+            observations.append({"id": "population_density", "factor": "Estimated population density",
+                                "value": round(pop_total / area_total, 2), "units": "people/km²",
+                                "period": str(pop_year), "change": None, "direction": "context_only",
+                                "source": "WorldPop population / ward area", "observations": len(population_rows),
+                                "status": "Derived from estimate"})
+    for stat, label, units in [
+        ("water_permanent_km2", "Permanent surface water extent", "km²"),
+        ("water_seasonal_km2", "Seasonal surface water extent", "km²"),
+        ("water_max_extent_km2", "Historical maximum water extent", "km²"),
+        ("worldcover_20_pct", "Shrub and scrub cover", "%"),
+        ("worldcover_30_pct", "Grassland cover", "%"),
+        ("worldcover_60_pct", "Bare ground cover", "%"),
+    ]:
+        matching = [r for r in static if r["stat"] == stat]
+        if matching:
+            value = sum(r["value"] for r in matching) if units == "km²" else sum(r["value"] for r in matching) / len(matching)
+            observations.append({"id": stat, "factor": label, "value": round(value, 2), "units": units,
+                                "period": "static source layer", "change": None, "direction": "context_only",
+                                "source": matching[0]["source"], "observations": len(matching),
+                                "status": "Observed historic layer"})
+    pop_2020 = sum(r["value"] for r in static if r["stat"] == "pop_2020")
+    if pop_2020:
+        for distance in (5, 10, 20):
+            nearby = sum(r["value"] for r in static if r["stat"] == f"pop_within_{distance}km_water")
+            if nearby:
+                observations.append({"id": f"water_access_{distance}km", "factor": f"Population within {distance} km of a mapped water point",
+                                    "value": round(100 * nearby / pop_2020, 1), "units": "% of 2020 WorldPop estimate",
+                                    "period": "static distance analysis", "change": None,
+                                    "direction": "context_only", "source": "WorldPop + mapped water points",
+                                    "observations": len(static), "status": "Derived · straight-line proximity"})
+    mapped = WaterPoint.objects.all()
+    if ward_code:
+        mapped = mapped.filter(ward_code=ward_code)
+    point_count = mapped.count()
+    verified_count = mapped.filter(verified_status__startswith="verified").count()
+    if point_count:
+        observations.append({"id": "water_points", "factor": "Mapped water points", "value": point_count,
+                            "units": "points", "period": "latest inventory", "change": None,
+                            "direction": "context_only", "source": "WPdx / ICPAC / OSM / county records",
+                            "observations": point_count, "status": "Reported or mapped",
+                            "verified_points": verified_count})
+        observations.append({"id": "water_verified_share", "factor": "Mapped points with a verification record",
+                            "value": round(100 * verified_count / point_count, 1), "units": "%",
+                            "period": "latest inventory", "change": None, "direction": "context_only",
+                            "source": "Terra Range water-point records", "observations": point_count,
+                            "status": "Derived from verification records"})
+
+    for climate_name, slug, label, source in [
+        ("oni_cpc", "oni", "ENSO Oceanic Niño Index", "NOAA CPC"),
+    ]:
+        try:
+            climate = ClimateIndex.objects.filter(name=climate_name).first()
+            if climate:
+                rows = climate.get_text().strip().splitlines()
+                records = []
+                for line in rows[1:]:
+                    cols = line.split()
+                    try:
+                        if len(cols) >= 4:
+                            records.append((f"{cols[0]} {cols[1]}", float(cols[3])))
+                    except (ValueError, IndexError):
+                        continue
+                if records:
+                    period, value = records[-1]
+                    observations.append({"id": slug, "factor": label, "value": round(value, 2),
+                                        "units": "°C anomaly", "period": period, "change": None,
+                                        "direction": "context_only", "source": source,
+                                        "observations": len(records), "status": "Observed · regional climate driver"})
+        except Exception:
+            pass
+    try:
+        climate = ClimateIndex.objects.filter(name="dmi_hadisst_psl").first()
+        if climate:
+            months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+            records = []
+            for line in climate.get_text().strip().splitlines()[1:]:
+                cols = line.split()
+                try:
+                    if len(cols) == 13:
+                        year = int(cols[0])
+                        records.extend((f"{months[i]} {year}", float(value)) for i, value in enumerate(cols[1:]) if -90 < float(value) < 90)
+                except (ValueError, IndexError):
+                    continue
+            if records:
+                period, value = records[-1]
+                observations.append({"id": "dmi", "factor": "Indian Ocean Dipole (DMI)", "value": round(value, 2),
+                                    "units": "index", "period": period, "change": None,
+                                    "direction": "context_only", "source": "NOAA PSL",
+                                    "observations": len(records), "status": "Observed · regional climate driver"})
+    except Exception:
+        pass
+
+    outlook_query = SeasonalOutlook.objects.all()
+    if ward_code:
+        outlook_query = outlook_query.filter(ward_code=ward_code)
+    if end_date:
+        outlook_query = outlook_query.filter(issued__lte=end_date)
+    outlook_rows = list(outlook_query.order_by("-issued").values("issued", "valid_start", "variable", "value", "units", "source")[:100])
+    seen_outlook = set()
+    for row in outlook_rows:
+        if row["variable"] in seen_outlook or row["value"] is None:
+            continue
+        seen_outlook.add(row["variable"])
+        observations.append({"id": f"outlook_{row['variable']}", "factor": f"External outlook: {row['variable']}",
+                            "value": row["value"], "units": row["units"] or "as reported",
+                            "period": row["valid_start"].isoformat(), "change": None,
+                            "direction": "context_only", "source": row["source"], "observations": 1,
+                            "status": "Reported"})
+
+    # Market prices are regional context, not ward observations. Preserve this caveat.
+    try:
+        market = ClimateIndex.objects.filter(name="wfp_food_prices_kenya_north").first()
+        if market:
+            import csv
+            from io import StringIO
+            market_rows = {}
+            for row in csv.DictReader(StringIO(market.get_text())):
+                if row.get("admin2") and "marsabit" not in row["admin2"].lower():
+                    continue
+                commodity, date = row.get("commodity"), row.get("date")
+                try:
+                    price = float(row.get("price", ""))
+                except (TypeError, ValueError):
+                    continue
+                if commodity and date and (not end_date or date <= end_date.isoformat()):
+                    market_rows.setdefault(commodity, {}).setdefault(date, []).append((price, row.get("unit") or "reported units"))
+            for commodity, dated in sorted(market_rows.items()):
+                if any(key in commodity.lower() for key in ("maize", "goat", "cattle", "camel")):
+                    dates = sorted(dated)
+                    date = dates[-1]
+                    price = sum(x[0] for x in dated[date]) / len(dated[date])
+                    previous = sum(x[0] for x in dated[dates[-2]]) / len(dated[dates[-2]]) if len(dates) > 1 else None
+                    units = dated[date][0][1]
+                    observations.append({"id": "market_" + re.sub(r"\W+", "_", commodity.lower()).strip("_"),
+                                        "factor": f"Market price: {commodity} (regional average)", "value": round(price, 2),
+                                        "units": units, "period": date, "change": round(price - previous, 2) if previous is not None else None,
+                                        "change_period": dates[-2] if previous is not None else None,
+                                        "direction": "context_only", "source": "WFP via HDX",
+                                        "observations": len(dated[date]), "status": "Observed · regional market"})
+    except Exception:
+        pass
+
+    if selected_indicator == "pasture_health" and selected_series:
+        monthly_rows["pasture_health"] = selected_series[-12:]
+        latest = selected_series[-1]
+        previous = selected_series[-2] if len(selected_series) > 1 else None
+        observations.insert(0, {
+            "id": "pasture_health", "factor": "Pasture Health composite", "value": latest["value"],
+            "units": "index (0–100)", "period": latest["month"],
+            "change": round(latest["value"] - previous["value"], 4) if previous else None,
+            "change_period": previous["month"] if previous else None,
+            "direction": "worsening" if previous and latest["value"] < previous["value"] else "improving" if previous else "insufficient_history",
+            "source": "derived from vegetation and rainfall indicators", "observations": len(selected_series), "status": "Derived",
+        })
+
+    trend_signal_ids = {"vci3", "rain_pon3", "rain_spi3"}
+    worsening = [item for item in observations if item["id"] in trend_signal_ids and item["direction"] == "worsening"]
+    improving = [item for item in observations if item["id"] in trend_signal_ids and item["direction"] == "improving"]
+    if len(worsening) >= 2:
+        synthesis = f"{len(worsening)} available signals are moving in an adverse direction together. Check the underlying observations and local conditions before acting."
+    elif worsening and improving:
+        synthesis = "Signals are mixed: some factors are worsening while others are improving. Avoid relying on a single indicator."
+    elif improving:
+        synthesis = "Available signals are mostly improving over their latest comparable periods; continue routine monitoring."
+    else:
+        synthesis = "There is not enough comparable history to determine whether multiple signals are moving together."
+
+    tasks = []
+    if worsening:
+        tasks.append({"priority": "High" if len(worsening) >= 3 else "Review", "timeframe": "Within 48 hours" if len(worsening) >= 3 else "Next field round", "owner": "County field team with ward monitors", "task": "Request a field check of pasture condition and water availability", "evidence": "; ".join(f"{x['factor']} changed {x['change']:+g} {x['units']}" for x in worsening[:4])})
+    else:
+        tasks.append({"priority": "Routine", "timeframe": "Next monitoring cycle", "owner": "Ward monitors", "task": "Confirm current pasture and water conditions with local monitors", "evidence": "No converging adverse trend was established from the available series."})
+    tasks.append({"priority": "Routine", "timeframe": "Before access planning", "owner": "Water-point verification team", "task": "Verify mapped water points before using them for access planning", "evidence": "Mapped or reported points do not establish current functionality or social access."})
+    if ward_code:
+        tasks.append({"priority": "Routine", "timeframe": "At the next ward review", "owner": "Ward officer", "task": "Review this ward’s latest indicator values and report any mismatch with field observations", "evidence": f"Report scope is ward {ward_code}; data coverage varies by indicator."})
+
+    return {"scope": ward_code or "all wards", "summary": synthesis,
+            "factors": observations, "worsening_count": len(worsening), "improving_count": len(improving),
+            "monthly": monthly_rows, "tasks": tasks,
+            "limitations": ["Factors use different units and are compared by direction, not by raw magnitude.",
+                            "Month-to-month movement can reflect seasonality; aligned signals are screening evidence that still needs field verification.",
+                            "A missing factor means no usable observation was available for this query.",
+                            "Environmental signals do not establish conflict, causation, or household-level impact."]}
+
+
+def _report_svg_uri(svg):
+    return f"data:image/svg+xml;base64,{base64.b64encode(svg.encode('utf-8')).decode('ascii')}" if svg else ""
+
+
+def _report_heatmap_svg(analysis):
+    monthly = analysis.get("monthly", {})
+    series_by_name = [(next((x["factor"] for x in analysis["factors"] if x["id"] == key), key), rows)
+                      for key, rows in monthly.items() if rows]
+    if not series_by_name:
+        return ""
+    months = sorted({row["month"] for _, rows in series_by_name for row in rows})[-12:]
+    cell_w, cell_h, left, top = 52, 28, 230, 48
+    width, height = left + cell_w * len(months) + 18, top + cell_h * len(series_by_name) + 42
+    chunks = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+              f'<rect width="100%" height="100%" fill="#fff"/><text x="12" y="22" font-size="15" font-weight="700" fill="#17324d">Monthly factor comparison</text>']
+    for col, month in enumerate(months):
+        chunks.append(f'<text x="{left + col * cell_w + cell_w / 2}" y="40" text-anchor="middle" font-size="9" fill="#475569">{html.escape(month[2:])}</text>')
+    for row_idx, (label, rows) in enumerate(series_by_name):
+        values = [float(x["value"]) for x in rows]
+        low, high = min(values), max(values)
+        by_month = {x["month"]: float(x["value"]) for x in rows}
+        y = top + row_idx * cell_h
+        chunks.append(f'<text x="{left - 8}" y="{y + 17}" text-anchor="end" font-size="10" fill="#334155">{html.escape(label[:32])}</text>')
+        for col, month in enumerate(months):
+            if month not in by_month:
+                color = "#e5e7eb"
+            else:
+                t = 0.5 if high == low else (by_month[month] - low) / (high - low)
+                red = round(230 - 140 * t); green = round(100 + 105 * t); blue = round(78 + 50 * t)
+                color = f"rgb({red},{green},{blue})"
+            chunks.append(f'<rect x="{left + col * cell_w}" y="{y}" width="{cell_w - 2}" height="{cell_h - 2}" rx="3" fill="{color}"/>')
+    chunks.append(f'<text x="{left}" y="{height - 10}" font-size="9" fill="#475569">Each row is scaled to its own observed range (lower to higher), not to a shared risk scale.</text></svg>')
+    return "".join(chunks)
+
+
+def _report_map_svg(indicator, ward_code, end_date):
+    """Build a light-weight ward choropleth SVG from live boundaries and latest values."""
+    map_indicator = "vci3" if indicator == "pasture_health" else indicator
+    cfg = _layers().get("wards")
+    if not cfg:
+        return ""
+    geom_col, code_col, name_col, _ = _layer_columns({**cfg, "level": "wards"})
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {_q(code_col)}::text, {_q(name_col)}::text, ST_AsGeoJSON(ST_Transform({_q(geom_col)}, 4326)) FROM public.{_q(cfg['table'])} WHERE {_q(geom_col)} IS NOT NULL")
+        boundaries = [(code, name, json.loads(geom)) for code, name, geom in cursor.fetchall() if geom]
+    if not boundaries:
+        return ""
+    query = WardIndicator.objects.filter(indicator=map_indicator, value__isnull=False)
+    if end_date:
+        query = query.filter(period_start__lte=end_date)
+    values = {}
+    for row in query.order_by("ward_code", "-period_start").values("ward_code", "value", "period_start"):
+        values.setdefault(row["ward_code"], (float(row["value"]), row["period_start"].isoformat()))
+    coords = []
+    def visit(node):
+        if isinstance(node, (list, tuple)) and len(node) >= 2 and isinstance(node[0], (int, float)):
+            coords.append(node[:2])
+        elif isinstance(node, (list, tuple)):
+            for child in node:
+                visit(child)
+    for _, _, geometry in boundaries:
+        visit(geometry.get("coordinates", []))
+    if not coords:
+        return ""
+    west, east = min(p[0] for p in coords), max(p[0] for p in coords)
+    south, north = min(p[1] for p in coords), max(p[1] for p in coords)
+    width, height, pad = 760, 480, 24
+    span_x, span_y = max(east - west, 1e-9), max(north - south, 1e-9)
+    map_top, map_bottom = 42, height - 54
+    scale = min((width - pad * 2) / span_x, (map_bottom - map_top) / span_y)
+    draw_w, draw_h = span_x * scale, span_y * scale
+    ox, oy = (width - draw_w) / 2, map_top + (map_bottom - map_top - draw_h) / 2
+    nums = [values[code][0] for code, _, _ in boundaries if code in values]
+    low, high = (min(nums), max(nums)) if nums else (0, 1)
+    def point(lon, lat):
+        return ox + (lon - west) * scale, oy + (north - lat) * scale
+    def walk_rings(geom):
+        if geom.get("type") == "Polygon":
+            return geom.get("coordinates", [])[:1]
+        if geom.get("type") == "MultiPolygon":
+            return [poly[0] for poly in geom.get("coordinates", []) if poly]
+        return []
+    title = f"{map_indicator.upper()} by ward" + (f" · focus {ward_code}" if ward_code else " · Marsabit")
+    chunks = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><rect width="100%" height="100%" fill="#f8fafc"/><text x="18" y="24" font-size="17" font-weight="700" fill="#17324d">{html.escape(title)}</text>']
+    for code, name, geometry in boundaries:
+        value = values.get(code, (None, None))[0]
+        if value is None:
+            fill = "#d1d5db"
+        else:
+            t = 0.5 if high == low else (value - low) / (high - low)
+            fill = f"rgb({round(250 - 153*t)},{round(222 - 144*t)},{round(153 - 93*t)})"
+        stroke, stroke_w = ("#111827", 2.5) if ward_code and code == ward_code else ("#fff", 1)
+        for ring in walk_rings(geometry):
+            points = " ".join(f"{x:.1f},{y:.1f}" for x, y in (point(p[0], p[1]) for p in ring))
+            chunks.append(f'<polygon points="{points}" fill="{fill}" stroke="{stroke}" stroke-width="{stroke_w}"/>')
+    valid_dates = [v[1] for v in values.values() if v[1]]
+    date_label = max(valid_dates) if valid_dates else "no values"
+    units = REPORT_FACTORS.get(map_indicator, ("", "index", "low"))[1]
+    if nums:
+        chunks.append(f'<defs><linearGradient id="mapScale"><stop offset="0%" stop-color="#fada99"/><stop offset="100%" stop-color="#614e3c"/></linearGradient></defs><rect x="{width - 210}" y="{height - 40}" width="150" height="9" rx="4" fill="url(#mapScale)"/><text x="{width - 210}" y="{height - 24}" font-size="9" fill="#334155">{low:.2f}</text><text x="{width - 60}" y="{height - 24}" text-anchor="end" font-size="9" fill="#334155">{high:.2f} {html.escape(units)}</text>')
+    chunks.append(f'<text x="18" y="{height - 15}" font-size="11" fill="#334155">Latest available {html.escape(map_indicator)} values through {html.escape(date_label)} · Gray = no data</text></svg>')
+    return "".join(chunks)
+
+
 def _resolve_openrouter_model(model_name=None):
     preferred = (model_name or os.environ.get("OPENROUTER_MODEL") or OPENROUTER_MODELS[0]).strip()
     if not preferred:
@@ -296,70 +652,7 @@ def _resolve_openrouter_model(model_name=None):
     return preferred
 
 
-def _community_conflict_outlook(indicator, series, forecast, same_month_history):
-    if not series:
-        return {
-            "score": 0,
-            "level": "Low",
-            "summary": "No trend data is available for a community conflict check.",
-            "drivers": [],
-            "actions": ["Collect recent ward-level pasture, water, and access data before making field interventions."],
-        }
-
-    values = [float(item["value"]) for item in series]
-    latest = values[-1]
-    previous = values[-2] if len(values) > 1 else latest
-    forecast_values = [float(v) for v in (forecast.get("next_3_months") or [])]
-    forecast_avg = sum(forecast_values) / len(forecast_values) if forecast_values else latest
-    baseline_avg = sum(values[:-1]) / max(len(values) - 1, 1) if len(values) > 1 else latest
-    same_month_avg = sum(float(item["value"]) for item in same_month_history) / max(len(same_month_history), 1) if same_month_history else baseline_avg
-
-    stress_component = max(0.0, 100.0 - latest)
-    trend_component = max(0.0, previous - latest) * 2.0
-    forecast_component = max(0.0, baseline_avg - forecast_avg) * 2.5
-    historical_component = max(0.0, same_month_avg - latest) * 1.2
-    score = round(min(100.0, stress_component + trend_component + forecast_component + historical_component), 1)
-
-    level = "Low"
-    if score >= 75:
-        level = "Critical"
-    elif score >= 55:
-        level = "High"
-    elif score >= 35:
-        level = "Moderate"
-
-    drivers = []
-    if latest < 50:
-        drivers.append("resource stress is elevated and grazing conditions are weak")
-    if previous > latest:
-        drivers.append("recent conditions are deteriorating from the previous month")
-    if forecast_avg < latest:
-        drivers.append("the next 3-month outlook is softer than the current level")
-    if same_month_history and latest < same_month_avg:
-        drivers.append("current conditions are below the same month in previous years")
-    if not drivers:
-        drivers.append("conditions are stable, but access and community tension should still be monitored")
-
-    actions = [
-        "review access routes, water points, and grazing overlap in the ward",
-        "prioritise community dialogue before tensions escalate around water or grazing",
-        "coordinate field checks and rapid-response monitoring for hotspots",
-    ]
-    summary = (
-        f"Community resource risk is {level.lower()} ({score}/100) in ward {indicator or 'this area'}. "
-        f"The current signal is below the recent baseline and the next 3 months are likely to sustain pressure, "
-        f"which raises the risk of grazing and water-related disputes if field teams do not intervene early."
-    )
-    return {
-        "score": score,
-        "level": level,
-        "summary": summary,
-        "drivers": drivers,
-        "actions": actions,
-    }
-
-
-def _build_management_report_prompt(indicator, ward_code, series, same_month_history, forecast, start_date, end_date, user_prompt=None):
+def _build_management_report_prompt(indicator, ward_code, series, same_month_history, forecast, start_date, end_date, analysis, user_prompt=None):
     requested_focus = user_prompt.strip() if user_prompt else "Prepare a concise management briefing for this trend and forecast."
     indicator_label = "Pasture Health Index (0-100)" if indicator == "pasture_health" else indicator
     indicator_note = (
@@ -376,7 +669,7 @@ def _build_management_report_prompt(indicator, ward_code, series, same_month_his
         "2. Trend Analysis\n"
         "3. Same-Month Comparison with Previous Years\n"
         "4. 3-Month Outlook\n"
-        "5. Community and Conflict Outlook\n"
+        "5. Cross-Factor Comparison\n"
         "6. Risks and Confidence\n"
         "7. Recommended Actions\n\n"
         f"Requested focus: {requested_focus}\n"
@@ -390,19 +683,22 @@ def _build_management_report_prompt(indicator, ward_code, series, same_month_his
         "- Keep it factual and grounded in the numbers supplied.\n"
         "- Highlight whether the current period is above or below the same month in previous years.\n"
         "- Include a short forecast narrative for the next 3 months.\n"
-        "- Assess the community and conflict outlook: identify resource pressure, access bottlenecks, and likely tension hotspots, especially where pasture or water stress is worsening.\n"
+        f"Cross-factor observations and generated tasks: {json.dumps(analysis, ensure_ascii=False)}\n"
+        "- Compare changes within each factor's own units; never compare raw magnitudes across unlike units.\n"
+        "- Distinguish observed, derived, estimated and externally reported data, including dates and source names.\n"
+        "- Do not infer conflict probability, causation, household impact, or livestock movement from environmental conditions.\n"
+        "- Highlight agreement and disagreement between rainfall, vegetation, soil-water and market signals.\n"
         "- State assumptions clearly, especially if the dataset is short or seasonal.\n"
         "- For pasture health, interpret the score as a grazing-condition indicator and mention stress risks, recovery potential, and management implications.\n"
-        "- End with brief management recommendations focused on preventing resource feuds."
+        "- End with specific, low-regret verification and coordination tasks supported by the supplied evidence."
     )
 
 
-def _generate_trend_report(indicator, ward_code, series, forecast, start_date, end_date, chart_svg_data_uri, model_name=None, user_prompt=None):
+def _generate_trend_report(indicator, ward_code, series, forecast, start_date, end_date, analysis, model_name=None, user_prompt=None):
     resolved_model = _resolve_openrouter_model(model_name)
     indicator_label = "Pasture Health" if indicator == "pasture_health" else indicator.replace("_", " ").title()
     latest_month = series[-1]["month"] if series else None
     same_month_history = _same_month_history(series, latest_month) if latest_month else []
-    outlook = _community_conflict_outlook(indicator, series, forecast, same_month_history)
     if not os.environ.get("OPENROUTER_API_KEY"):
         current = series[-1]["value"] if series else None
         current_month = series[-1]["month"] if series else "n/a"
@@ -420,24 +716,24 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
             f"The dataset spans {len(series)} monthly observations, with the most recent values showing the latest direction of change in the selected ward.\n\n"
             f"### 3-Month Outlook\n"
             f"The seasonal forecast indicates the next 3 months are likely to track around {next_3 if next_3 else 'the current trend'}. This supports a cautious but practical planning stance.\n\n"
-            f"### Community and Conflict Outlook\n"
-            f"{outlook['summary']}\n"
-            f"**Risk level:** {outlook['level']} ({outlook['score']}/100)\n"
-            f"**Likely pressure points:** {', '.join(outlook['drivers'])}\n\n"
+            f"### Cross-Factor Comparison\n"
+            f"{analysis['summary']}\n\n"
+            + "\n".join(f"- {x['factor']}: {x['value']} {x['units']} ({x['status']}, {x['period']}); latest change: {x['change'] if x['change'] is not None else 'not available'}" for x in analysis['factors'])
+            + "\n\n### Important Tasks\n"
+            + "\n".join(f"- **{x['priority']} · {x['timeframe']}:** {x['task']} (Owner: {x['owner']}) — {x['evidence']}" for x in analysis['tasks'])
+            + "\n\n### Limitations\n"
+            + "\n".join(f"- {x}" for x in analysis['limitations'])
+            + "\n\n"
             f"### Recommended Actions\n"
-            f"- Monitor grazing pressure and field conditions closely if the indicator remains below 50.\n"
-            f"- Prioritise community dialogue, access-route checks, and water allocation planning where conflict risk is elevated.\n"
-            f"- Adjust stocking, pasture rotation, or intervention timing according to the expected 3-month trend."
+            f"Use these signals to prioritize verification and routine preparedness. Do not treat this analysis as a conflict forecast or as a substitute for local assessment."
         )
         if user_prompt:
             report = f"## Requested focus\n{user_prompt}\n\n{report}"
-        if chart_svg_data_uri:
-            return f"{report}\n\n![Trend and forecast for {indicator_label}]({chart_svg_data_uri})"
         return report
 
     latest_month = series[-1]["month"] if series else None
     same_month_history = _same_month_history(series, latest_month) if latest_month else []
-    prompt = _build_management_report_prompt(indicator, ward_code, series, same_month_history, forecast, start_date, end_date, user_prompt)
+    prompt = _build_management_report_prompt(indicator, ward_code, series, same_month_history, forecast, start_date, end_date, analysis, user_prompt)
     payload = {
         "model": resolved_model,
         "messages": [{"role": "user", "content": prompt}],
@@ -454,10 +750,7 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
             data = json.loads(response.read().decode("utf-8"))
             choices = data.get("choices") or []
             if choices:
-                report = choices[0]["message"]["content"].strip()
-                if chart_svg_data_uri:
-                    return f"{report}\n\n![Trend and forecast for {indicator}]({chart_svg_data_uri})"
-                return report
+                return choices[0]["message"]["content"].strip()
     except Exception:
         pass
     return "AI summary unavailable; the endpoint is running without a valid OpenRouter key or the call failed."
@@ -478,6 +771,7 @@ def trend_report_poc(request):
 
     indicator = params.get("indicator", "vci")
     indicator_key = str(indicator).strip().lower().replace(" ", "_")
+    indicator_key = {"rainfall": "rain_mm", "pasture-health": "pasture_health"}.get(indicator_key, indicator_key)
     ward_code = params.get("ward_code")
     user_prompt = params.get("prompt") or params.get("message") or params.get("question")
     model_name = params.get("model")
@@ -534,6 +828,12 @@ def trend_report_poc(request):
 
     forecast = _seasonal_three_month_forecast(series)
     chart = _chart_payload(series, forecast)
+    analysis = _report_factor_analysis(ward_code, start_date, end_date, indicator_key, series)
+    try:
+        map_svg = _report_map_svg(indicator_key, ward_code, end_date)
+    except Exception:
+        map_svg = ""
+    heatmap_svg = _report_heatmap_svg(analysis)
     model_used = _resolve_openrouter_model(model_name)
     report = _generate_trend_report(
         indicator,
@@ -542,14 +842,13 @@ def trend_report_poc(request):
         forecast,
         start_date.isoformat() if start_date else None,
         end_date.isoformat() if end_date else None,
-        chart["svg_data_uri"],
+        analysis,
         model_used,
         user_prompt,
     )
 
     latest_month = series[-1]["month"] if series else None
     same_month_history = _same_month_history(series, latest_month) if latest_month else []
-    community_conflict_outlook = _community_conflict_outlook(indicator_key, series, forecast, same_month_history)
 
     return JsonResponse({
         "indicator": indicator_key,
@@ -566,7 +865,13 @@ def trend_report_poc(request):
         "same_month_history": same_month_history,
         "forecast": forecast,
         "chart": chart,
-        "community_conflict_outlook": community_conflict_outlook,
+        "factor_analysis": analysis,
+        "map": {"svg": map_svg, "svg_data_uri": _report_svg_uri(map_svg),
+                "indicator": "vci3" if indicator_key == "pasture_health" else indicator_key,
+                "note": "Pasture Health is mapped using its VCI3 component; the map shows latest ward values." if indicator_key == "pasture_health" else "Map shows latest available ward values through the report end date."},
+        "heatmap": {"svg": heatmap_svg, "svg_data_uri": _report_svg_uri(heatmap_svg),
+                    "note": "Each factor is scaled within its own observed range; colours are not a shared risk score."},
+        "community_conflict_outlook": None,
         "management_report": report,
     })
 

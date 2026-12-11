@@ -358,7 +358,9 @@
         position: fixed;
         right: 18px;
         bottom: 18px;
-        width: min(360px, calc(100vw - 36px));
+        width: min(720px, calc(100vw - 36px));
+        max-height: calc(100vh - 36px);
+        overflow-y: auto;
         background: var(--surface);
         border: 1px solid var(--line);
         border-radius: 14px;
@@ -486,6 +488,16 @@
         background: #fff;
         display: block;
       }
+      #reportChartWrap img[hidden] { display: none; }
+      #reportChartWrap h4 { margin: 12px 0 5px; font-size: 12px; }
+      .report-visual-note { margin: 4px 0 10px; font-size: 11px; color: var(--muted); }
+      .report-evidence { margin-top: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+      .report-evidence h3 { margin: 12px 0 6px; font-size: 13px; }
+      .report-evidence p, .report-evidence li { font-size: 12px; line-height: 1.45; }
+      .report-evidence ul { padding-left: 18px; }
+      .report-table-scroll { overflow-x: auto; }
+      .report-evidence table { border-collapse: collapse; min-width: 560px; width: 100%; font-size: 11px; }
+      .report-evidence th, .report-evidence td { padding: 5px; border-bottom: 1px solid var(--line); text-align: left; }
       .report-banner {
         margin-top: 12px;
         padding: 12px 12px 10px;
@@ -527,6 +539,7 @@
         background: rgba(192, 57, 43, 0.12);
         color: #b3261e;
       }
+      .report-status-available { background: rgba(31, 107, 115, 0.12); color: #1f6b73; }
       .report-banner-meta {
         color: var(--muted);
         font-size: 12px;
@@ -1044,7 +1057,7 @@
       </div>
       <div style="margin-top:8px">
         <label for="reportPrompt">What should the report explain?</label>
-        <textarea id="reportPrompt">Summarise the trend, same-month comparison, and the next 3 month risk outlook.</textarea>
+        <textarea id="reportPrompt">Compare available rainfall, vegetation, soil-water, water-access, population and market signals. Highlight where evidence agrees or differs, explain uncertainty, and list the most useful verification tasks.</textarea>
       </div>
       <div class="actions">
         <button class="primary" id="reportGenerate" type="button">Generate</button>
@@ -1052,7 +1065,11 @@
       </div>
       <div id="reportChatStatus">SVG-friendly output is generated for PDF/reporting and can be exported to PNG in-browser.</div>
       <div id="reportChartWrap">
-        <img id="reportChartImage" alt="Trend chart" />
+        <h4>Trend and 3-month outlook</h4><img id="reportChartImage" alt="Trend chart" />
+        <h4>Ward map</h4><img id="reportMapImage" alt="Ward choropleth map for the selected report indicator" />
+        <p id="reportMapNote" class="report-visual-note"></p>
+        <h4>Factor comparison heatmap</h4><img id="reportHeatmapImage" alt="Monthly comparison of available environmental factors" />
+        <p id="reportHeatmapNote" class="report-visual-note"></p>
       </div>
       <div id="reportMarkdown"></div>
     </aside>
@@ -1201,7 +1218,8 @@
       });
       setReportChatOpen(false);
 
-      function getReportStatus(score) {
+      function getReportStatus(score, indicator) {
+        if (indicator !== "pasture_health") return { label: "Data available", className: "report-status-available" };
         if (score == null || Number.isNaN(Number(score))) return { label: "Stressed", className: "report-status-stressed" };
         const val = Number(score);
         if (val >= 60) return { label: "Healthy", className: "report-status-healthy" };
@@ -1217,13 +1235,13 @@
         const score = latest ? Number(latest.value) : null;
         const delta = latest && prev ? Number(latest.value) - Number(prev.value) : null;
         const forecastAvg = forecast.length ? forecast.reduce((sum, v) => sum + Number(v), 0) / forecast.length : null;
-        const status = getReportStatus(score);
-        const conflict = body?.community_conflict_outlook || null;
+        const status = getReportStatus(score, body?.indicator);
+        const factors = body?.factor_analysis || null;
         const title = body?.indicator === "pasture_health" ? "Pasture Health Report" : "Trend Report";
         const ward = body?.ward_code ? body.ward_code : "All wards";
         const trendText = delta == null ? "n/a" : `${delta >= 0 ? "+" : ""}${delta.toFixed(1)}`;
         const outlookText = forecastAvg == null ? "n/a" : `${forecastAvg.toFixed(1)} next 3 mo`;
-        const conflictText = conflict && Number.isFinite(Number(conflict.score)) ? `${conflict.level} (${Number(conflict.score).toFixed(1)})` : "n/a";
+        const conflictText = factors ? `${factors.worsening_count || 0} weakening` : "n/a";
         return {
           title,
           ward,
@@ -1231,7 +1249,7 @@
           status,
           trendText,
           outlookText,
-          conflict,
+          factors,
           conflictText,
         };
       }
@@ -1307,7 +1325,7 @@
           </div>
           <div class="report-kpis">
             <div class="report-kpi">
-              <span class="report-kpi-label">Score</span>
+              <span class="report-kpi-label">Latest value</span>
               <span class="report-kpi-value">${scoreText}</span>
               <span class="report-kpi-sub">Latest value</span>
             </div>
@@ -1322,13 +1340,45 @@
               <span class="report-kpi-sub">3-month forecast</span>
             </div>
             <div class="report-kpi">
-              <span class="report-kpi-label">Conflict risk</span>
+              <span class="report-kpi-label">Signals weakening</span>
               <span class="report-kpi-value">${escapeHtml(summary.conflictText)}</span>
-              <span class="report-kpi-sub">${summary.conflict ? escapeHtml(summary.conflict.level + " outlook") : "Community risk"}</span>
+              <span class="report-kpi-sub">Direction within each factor, not a risk score</span>
             </div>
           </div>
         `;
         return banner;
+      }
+
+      function renderFactorEvidence(analysis) {
+        if (!analysis) return "";
+        const rows = (analysis.factors || []).map((item) => `
+          <tr><td>${escapeHtml(item.factor)}</td><td>${escapeHtml(item.value == null ? "n/a" : `${item.value} ${item.units || ""}`)}</td>
+          <td>${escapeHtml(item.period || "n/a")}</td><td>${escapeHtml(item.status || "Unknown")}</td>
+          <td>${escapeHtml(item.change == null ? "n/a" : `${item.change > 0 ? "+" : ""}${item.change} ${item.units || ""}`)}</td><td>${escapeHtml(item.source || "not recorded")}</td></tr>`).join("");
+        const tasks = (analysis.tasks || []).map((task) => `<li><strong>${escapeHtml(task.priority)} · ${escapeHtml(task.timeframe || "")}</strong>: ${escapeHtml(task.task)}<br><small>Owner: ${escapeHtml(task.owner || "Unassigned")} · Evidence: ${escapeHtml(task.evidence)}</small></li>`).join("");
+        const limits = (analysis.limitations || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+        return `<section class="report-evidence"><h3>Cross-factor comparison</h3><p>${escapeHtml(analysis.summary || "No synthesis available.")}</p>
+          <div class="report-table-scroll"><table><thead><tr><th>Factor</th><th>Latest value</th><th>Period</th><th>Data status</th><th>Change</th><th>Source</th></tr></thead><tbody>${rows || "<tr><td colspan='6'>No comparable factor data available.</td></tr>"}</tbody></table></div>
+          <h3>Important tasks</h3><ul>${tasks || "<li>No tasks generated.</li>"}</ul>
+          <h3>Limits and interpretation</h3><ul>${limits}</ul></section>`;
+      }
+
+      function imageAsPngDataUrl(source) {
+        return new Promise((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = image.naturalWidth || 1000;
+            canvas.height = image.naturalHeight || 600;
+            const context = canvas.getContext("2d");
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            try { resolve(canvas.toDataURL("image/png")); } catch (error) { reject(error); }
+          };
+          image.onerror = () => reject(new Error("Could not render a report graphic."));
+          image.src = source;
+        });
       }
 
       async function generateTrendReport() {
@@ -1340,6 +1390,11 @@
         const start = new Date(end.getFullYear(), end.getMonth() - 11, 1);
 
         $("reportChatStatus").textContent = `Generating ${indicator.toUpperCase()} report with ${model}...`;
+        window.__terraManagementReport = "";
+        window.__terraFactorAnalysis = null;
+        $("reportMarkdown").innerHTML = "";
+        $("reportChartWrap").style.display = "none";
+        ["reportChartImage", "reportMapImage", "reportHeatmapImage"].forEach((id) => { $(id).hidden = true; });
         try {
           const response = await fetch("/api/v1/boundaries/trend-report-chat/", {
             method: "POST",
@@ -1361,14 +1416,26 @@
           const body = await response.json();
           const chart = body.chart || {};
           const report = body.management_report || "No report returned.";
-          window.__terraConflictOutlook = body.community_conflict_outlook || null;
+          const mapData = body.map || {};
+          const heatmap = body.heatmap || {};
+          const factors = body.factor_analysis || {};
+          window.__terraFactorAnalysis = factors;
+          window.__terraManagementReport = report;
 
           $("reportChatStatus").textContent = `Report ready using ${body.model_used || model}.`;
-          if (chart.svg_data_uri) {
-            $("reportChartImage").src = chart.svg_data_uri;
-            $("reportChartWrap").style.display = "block";
-          }
-          $("reportMarkdown").innerHTML = `${renderReportSummary(body)}${renderMarkdown(report)}`;
+          const visuals = [
+            ["reportChartImage", chart.svg_data_uri], ["reportMapImage", mapData.svg_data_uri],
+            ["reportHeatmapImage", heatmap.svg_data_uri],
+          ];
+          visuals.forEach(([id, src]) => {
+            const img = $(id);
+            img.hidden = !src;
+            if (src) img.src = src;
+          });
+          $("reportMapNote").textContent = mapData.note || "Ward map unavailable for this query.";
+          $("reportHeatmapNote").textContent = heatmap.note || "Heatmap unavailable for this query.";
+          $("reportChartWrap").style.display = visuals.some(([, src]) => !!src) ? "block" : "none";
+          $("reportMarkdown").innerHTML = `${renderReportSummary(body)}${renderFactorEvidence(factors)}${renderMarkdown(report)}`;
           window.__terraReportChartSvg = chart.svg || "";
         } catch (err) {
           $("reportChatStatus").textContent = err.message || "Unable to generate the report right now.";
@@ -1376,8 +1443,7 @@
       }
 
       async function exportReportPdf() {
-        const reportText = ($("reportMarkdown")?.innerText || $("reportMarkdown")?.textContent || "").trim();
-        const chartImage = $("reportChartImage")?.src || "";
+        const reportText = (window.__terraManagementReport || $("reportMarkdown")?.innerText || $("reportMarkdown")?.textContent || "").trim();
         if (!reportText) {
           $("reportChatStatus").textContent = "Generate a report first so the full PDF can be exported.";
           return;
@@ -1533,14 +1599,46 @@
             y += 31;
           }
 
-          if (chartImage && chartImage.startsWith("data:image")) {
+          const visuals = [
+            { id: "reportChartImage", title: "Trend and outlook", note: "" },
+            { id: "reportMapImage", title: "Indicator map", note: $("reportMapNote").textContent },
+            { id: "reportHeatmapImage", title: "Factor comparison heatmap", note: $("reportHeatmapNote").textContent },
+          ];
+          for (const visual of visuals) {
+            const img = $(visual.id);
+            if (!img || img.hidden || !img.src) continue;
             try {
-              addSectionHeader("Trend chart", 12);
-              pdf.addImage(chartImage, "PNG", margin, y, pageWidth - (margin * 2), 62);
-              y += 68;
+              const png = await imageAsPngDataUrl(img.src);
+              const maxWidth = pageWidth - margin * 2;
+              const naturalWidth = img.naturalWidth || 1000;
+              const naturalHeight = img.naturalHeight || 600;
+              const scale = Math.min(maxWidth / naturalWidth, 94 / naturalHeight);
+              const width = naturalWidth * scale;
+              const height = naturalHeight * scale;
+              addSectionHeader(visual.title, 12);
+              if (y + height > pageHeight - 20) { pdf.addPage(); y = margin; }
+              pdf.addImage(png, "PNG", margin + (maxWidth - width) / 2, y, width, height);
+              y += height + 3;
+              if (visual.note) { addParagraphs(visual.note, 8, 3.5); }
             } catch (err) {
-              // Chart image is optional; continue without it.
+              // One unavailable graphic does not prevent the remaining report from exporting.
             }
+          }
+
+          const tasks = window.__terraFactorAnalysis?.tasks || [];
+          const factorAnalysis = window.__terraFactorAnalysis || {};
+          if (factorAnalysis.factors?.length) {
+            addSectionHeader("Cross-factor comparison", 12);
+            addParagraphs(factorAnalysis.summary || "No synthesis available.", 9, 4);
+            factorAnalysis.factors.forEach((factor) => {
+              const change = factor.change == null ? "change unavailable" : `change ${factor.change > 0 ? "+" : ""}${factor.change} ${factor.units || ""}`;
+              addParagraphs(`${factor.factor}: ${factor.value} ${factor.units || ""} (${factor.status}, ${factor.period}); ${change}. Source: ${factor.source || "not recorded"}.`, 8.5, 3.8);
+            });
+            (factorAnalysis.limitations || []).forEach((item) => addParagraphs(`Limit: ${item}`, 8, 3.5));
+          }
+          if (tasks.length) {
+            addSectionHeader("Important tasks", 12);
+            tasks.forEach((task, index) => addParagraphs(`${index + 1}. ${task.priority} · ${task.timeframe || ""}: ${task.task}\nOwner: ${task.owner || "Unassigned"}. Evidence: ${task.evidence}`, 9, 4));
           }
 
           addSectionHeader("Management narrative", 12);
