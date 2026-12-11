@@ -281,6 +281,51 @@ def ee_worldpop(ctx):
     return f"{len(rows)} ward-years"
 
 
+def worldpop_api(ctx):
+    """Fetch 2015–2030 WorldPop ward totals from the free WorldPop REST API."""
+    rel = "static/worldpop_ward_population_2015_2030.csv"
+    ctx.skip_if_have(rel)
+    years = list(range(2015, 2031))
+    collection = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"code": code}, "geometry": geometry}
+        for code, geometry in ctx.wards
+    ]}
+    rows = []
+    # Anonymous requests are limited by total raster pixels × years. Six-year
+    # batches keep Marsabit below the API's published cost limit.
+    for start in range(0, len(years), 6):
+        batch = years[start:start + 6]
+        response = requests.post(
+            "https://api.worldpop.org/v3/population",
+            json={"geojson": collection, "years": batch},
+            headers={**HEADERS, "Accept": "application/json"},
+            timeout=120,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        year_data = payload.get("years")
+        if not isinstance(year_data, list):
+            raise Skip("WorldPop API returned no yearly totals")
+        for result in year_data:
+            if not isinstance(result, dict) or result.get("data_year") is None:
+                continue
+            for part in result.get("polygons", []):
+                index = part.get("index")
+                value = part.get("total_population")
+                if index is not None and value is not None and 0 <= int(index) < len(ctx.wards):
+                    rows.append({"code": ctx.wards[int(index)][0],
+                                 "year": int(result["data_year"]), "population": value})
+    expected = len(ctx.wards) * len(years)
+    if len(rows) < expected:
+        raise Skip(f"WorldPop API returned {len(rows)} of {expected} ward-year totals")
+    ctx.store.write(rel, to_csv(sorted(rows, key=lambda r: (r["code"], r["year"])),
+                                ["code", "year", "population"]),
+                    dict(dataset="WorldPop Global2 R2025A constrained population by ward",
+                         provider="WorldPop REST API v3", url="https://api.worldpop.org/v3/population",
+                         licence="CC BY 4.0", period="2015-2030", resolution="100 m"))
+    return f"{len(rows)} ward-years"
+
+
 def ee_static(ctx):
     rel = "static/ward_static_water_land_terrain.csv"
     ctx.skip_if_have(rel)
@@ -537,7 +582,7 @@ REGISTRY = {  # name: (function, group, rough size)
     "icpac_water": (fetch_icpac_water, "web", "<2 MB"),
     "wpdx": (fetch_wpdx, "web", "<3 MB"),
     **{k: (run_ee_series(k), "ee", "~0.3-2 MB") for k in EE_SERIES},
-    "worldpop": (ee_worldpop, "ee", "<0.1 MB"),
+    "worldpop": (worldpop_api, "web", "<0.1 MB"),
     "ward_statics": (ee_static, "ee", "<0.1 MB"),
     "knbs_census": (fetch_knbs_census, "web", "<1 MB kept (10 MB transfer)"),
     "fews_lhz": (fetch_fews_lhz, "web", "<5 MB kept (transfer may be larger)"),

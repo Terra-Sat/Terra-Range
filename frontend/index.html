@@ -972,6 +972,20 @@
         </div>
       </section>
 
+      <section id="populationSec">
+        <h2>Population map</h2>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px">
+          <input id="populationToggle" type="checkbox" /> Show estimated population by ward
+        </label>
+        <label for="populationYear" style="display:block;font-size:12px;color:var(--muted);margin-top:8px">WorldPop estimate year</label>
+        <select id="populationYear" aria-label="WorldPop estimate year" disabled></select>
+        <div id="populationLegend" hidden style="margin-top:8px;font-size:12px;color:var(--muted)">
+          <div style="display:flex;justify-content:space-between"><span id="populationMin"></span><span id="populationMax"></span></div>
+          <div style="height:10px;border-radius:5px;background:linear-gradient(90deg,#f4f1de,#e07a3f,#7c1d2a)"></div>
+        </div>
+        <p id="populationNote" style="font-size:12px;color:var(--muted);margin:6px 0 0">WorldPop ward-level estimates. Not a household count.</p>
+      </section>
+
       <section>
         <h2>Data checks</h2>
         <ul id="checks"></ul>
@@ -1139,6 +1153,9 @@
         waterVisible: true,
         conflictLayerVisible: true,
         wardStats: {},
+        population: {},
+        populationVisible: false,
+        populationYear: null,
         climate: null,
         basemap: CFG.basemap,
         tileErrors: 0,
@@ -1874,6 +1891,16 @@
               },
             });
           });
+          map.addLayer({
+            id: "population-fill",
+            type: "fill",
+            source: "wards",
+            layout: { visibility: "none" },
+            paint: {
+              "fill-color": "#d9d9d9",
+              "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0.12, 0.72],
+            },
+          }, "wards-line");
           addWaterPointsLayer(); /* water may already have arrived; otherwise loadWaterPoints() adds it */
           const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
           const waterHit = (pt) =>
@@ -2107,11 +2134,13 @@
         // Static baseline profile for wards
         if (level === "wards") {
           const ws = S.wardStats[f.n.code] || {};
+          const population = S.population[f.n.code]?.[S.populationYear];
           const sec = document.createElement("div");
           sec.className = "card-sec";
           
           let metrics = "";
-          if (ws.pop_2020 != null) metrics += `<div><strong>Population (2020)</strong>${Math.round(ws.pop_2020).toLocaleString()}</div>`;
+          if (population != null) metrics += `<div><strong>WorldPop estimate (${S.populationYear})</strong>${Math.round(population).toLocaleString()}</div>`;
+          if (population == null && ws.pop_2020 != null) metrics += `<div><strong>WorldPop estimate (2020)</strong>${Math.round(ws.pop_2020).toLocaleString()}</div>`;
           if (ws.pop_within_5km_pct != null) metrics += `<div><strong>Within 5km Water</strong>${ws.pop_within_5km_pct}%</div>`;
           if (ws.elevation != null) metrics += `<div><strong>Mean Elevation</strong>${Math.round(ws.elevation)} m</div>`;
           if (ws.slope != null) metrics += `<div><strong>Mean Slope</strong>${ws.slope.toFixed(1)}°</div>`;
@@ -2680,6 +2709,53 @@
         });
       }
 
+      async function loadPopulation() {
+        const note = $("populationNote"), yearSelect = $("populationYear");
+        try {
+          const j = await getJSON(`${CFG.api}stats/?level=wards`);
+          S.population = {};
+          (j.rows || []).forEach((row) => {
+            const values = {};
+            Object.entries(row).forEach(([key, value]) => {
+              const m = /^pop_(\d{4})$/.exec(key);
+              if (m && value != null && Number.isFinite(Number(value))) values[m[1]] = Number(value);
+            });
+            if (Object.keys(values).length) S.population[row.code] = values;
+          });
+          const years = [...new Set(Object.values(S.population).flatMap((v) => Object.keys(v)))].sort();
+          if (!years.length) throw new Error("No WorldPop ward estimates are loaded yet.");
+          yearSelect.innerHTML = years.slice().reverse().map((y) => `<option value="${y}">${y}</option>`).join("");
+          const currentYear = new Date().getFullYear();
+          S.populationYear = years.filter((y) => Number(y) <= currentYear).slice(-1)[0] || years[0];
+          yearSelect.value = S.populationYear;
+          yearSelect.disabled = false;
+          note.textContent = `WorldPop estimate · ${S.populationYear} · ${Object.keys(S.population).length} wards. Estimated population, not a household count.`;
+          applyPopulationLayer();
+          if (S.sel?.level === "wards") renderCard();
+        } catch (e) {
+          yearSelect.disabled = true;
+          note.textContent = `Population data unavailable: ${e.message}`;
+        }
+      }
+
+      function applyPopulationLayer() {
+        if (!mapReady || !map.getLayer("population-fill")) return;
+        const vals = Object.values(S.population).map((v) => v[S.populationYear]).filter((v) => Number.isFinite(v));
+        const min = vals.length ? Math.min(...vals) : 0, max = vals.length ? Math.max(...vals) : 1;
+        S.feats.wards.forEach((f) => map.setFeatureState(
+          { source: "wards", id: f.id },
+          { population: S.population[f.n.code]?.[S.populationYear] ?? null },
+        ));
+        map.setPaintProperty("population-fill", "fill-color", [
+          "case", ["==", ["feature-state", "population"], null], "#d9d9d9",
+          ["interpolate", ["linear"], ["feature-state", "population"], min, "#f4f1de", min + (max - min) * 0.5, "#e07a3f", max, "#7c1d2a"],
+        ]);
+        map.setLayoutProperty("population-fill", "visibility", S.populationVisible ? "visible" : "none");
+        $("populationMin").textContent = vals.length ? `${Math.round(min).toLocaleString()} people` : "No values";
+        $("populationMax").textContent = vals.length ? `${Math.round(max).toLocaleString()} people` : "";
+        $("populationLegend").hidden = !S.populationVisible;
+      }
+
       /* ---------- indicator panels ---------- */
       function buildUI() {
         const groups = {};
@@ -3103,6 +3179,16 @@
           $("fWard").value = String(id);
         };
         $("q").oninput = renderList;
+        $("populationToggle").onchange = (e) => {
+          S.populationVisible = e.target.checked;
+          if (S.populationVisible && S.level !== "wards") setLevel("wards", true);
+          applyPopulationLayer();
+        };
+        $("populationYear").onchange = (e) => {
+          S.populationYear = e.target.value;
+          applyPopulationLayer();
+          if (S.sel?.level === "wards") renderCard();
+        };
 
         buildUI();
         /* FIX: the map now starts first, so the basemap shows even when the boundary data fails to load. */
@@ -3146,6 +3232,7 @@
             restyle();
             applyScope();
           }
+          await loadPopulation();
           render();
           if (!S.sel && S.feats.wards.length) {
             const firstWard = S.feats.wards[0];

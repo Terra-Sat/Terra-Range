@@ -285,7 +285,7 @@ def load_worldpop(path: Path, log) -> int:
                 ward_code=r["code"],
                 stat=f"pop_{r['year']}",
                 value=v,
-                source="worldpop-open",
+                source=("worldpop-api-v3" if "2015_2030" in path.name else "worldpop-open"),
                 reference_year=int(r["year"]),
             ))
     n = _save_stats(rows)
@@ -596,6 +596,7 @@ class Command(BaseCommand):
             if "static" in todo:
                 log("── Static ward statistics & water points ───────────────")
                 for fname, loader in [
+                    ("worldpop_ward_population_2015_2030.csv", load_worldpop),
                     ("worldpop_ward_population_2000_2020.csv", load_worldpop),
                     ("ward_static_water_land_terrain.csv", load_ward_static),
                     ("icpac_ken_waterpoints1.geojson", load_icpac_water),
