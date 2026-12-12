@@ -31,6 +31,8 @@ Configure these environment variables on the hosting service:
 Run `python backend/manage.py migrate` as the host's pre-deploy/release command.
 The container's startup command runs `collectstatic` and then Gunicorn, binding
 to the host-provided `PORT` (or `8000` for local container runs).
+Gunicorn starts with one worker to limit per-instance memory use; increase the
+worker count only after checking Render memory and request concurrency.
 
 For local production-settings checks, set all required variables and use
 `DJANGO_SETTINGS_MODULE=config.settings_production`. Never put production

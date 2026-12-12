@@ -19,6 +19,8 @@ from datetime import datetime
 import pandas as pd
 from django.conf import settings
 from django.db import OperationalError, ProgrammingError, connection
+from django.db.models import Avg
+from django.db.models.functions import TruncMonth
 from django.http import Http404, JsonResponse
 
 from .models import ClimateIndex, SeasonalOutlook, WardIndicator, WardStat, WaterPoint
@@ -120,14 +122,19 @@ def _layer_columns(cfg):
     return geom, code, name, parent_col
 
 
-def _build_monthly_series(records):
-    monthly = {}
-    for record in records:
-        month = record["period_start"].strftime("%Y-%m")
-        monthly.setdefault(month, []).append(float(record["value"]))
+def _monthly_average_rows(queryset, *group_fields):
+    return (
+        queryset.annotate(month=TruncMonth("period_start"))
+        .values(*group_fields, "month")
+        .annotate(value=Avg("value"))
+        .order_by("month", *group_fields)
+    )
+
+
+def _build_monthly_series(queryset):
     return [
-        {"month": month, "value": round(sum(values) / len(values), 4)}
-        for month, values in sorted(monthly.items())
+        {"month": row["month"].strftime("%Y-%m"), "value": round(float(row["value"]), 4)}
+        for row in _monthly_average_rows(queryset)
     ]
 
 
@@ -319,15 +326,18 @@ def _report_factor_analysis(ward_code, start_date, end_date, selected_indicator,
             query = query.filter(period_start__gte=start_date)
         if end_date:
             query = query.filter(period_start__lte=end_date)
-        records = list(query.order_by("period_start").values("period_start", "value", "source")[:5000])
-        if not records:
+        monthly = _build_monthly_series(query)
+        if not monthly:
             continue
-        monthly = _build_monthly_series(records)
         monthly_rows[slug] = monthly[-12:]
         latest = monthly[-1]
         previous = monthly[-2] if len(monthly) > 1 else None
         change = round(latest["value"] - previous["value"], 4) if previous else None
-        sources = sorted({r["source"] for r in records if r.get("source")})
+        sources = sorted({
+            source
+            for source in query.order_by().values_list("source", flat=True).distinct()
+            if source
+        })
         observations.append({
             "id": slug, "factor": label, "value": latest["value"], "units": units,
             "period": latest["month"], "change": change,
@@ -817,7 +827,14 @@ def trend_report_poc(request):
                 queryset = queryset.filter(period_start__gte=start_date)
             if end_date:
                 queryset = queryset.filter(period_start__lte=end_date)
-            records = list(queryset.order_by("period_start").values("indicator", "period_start", "value")[:5000])
+            records = [
+                {
+                    "indicator": row["indicator"],
+                    "period_start": row["month"],
+                    "value": row["value"],
+                }
+                for row in _monthly_average_rows(queryset, "indicator")[:5000]
+            ]
             if not records:
                 raise ValueError("No pasture health inputs available for the requested ward and date range")
             series = build_pasture_health_series(records)
@@ -830,10 +847,9 @@ def trend_report_poc(request):
             if end_date:
                 queryset = queryset.filter(period_start__lte=end_date)
 
-            records = list(queryset.order_by("period_start").values("period_start", "value")[:5000])
-            if not records:
+            series = _build_monthly_series(queryset)
+            if not series:
                 raise ValueError(f"No data found for indicator={indicator_key!r} and ward_code={ward_code!r}.")
-            series = _build_monthly_series(records)
     except ValueError as exc:
         logger.warning(
             "Trend report data lookup rejected (indicator=%r, ward=%r, reason=%r)",

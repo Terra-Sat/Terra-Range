@@ -15,7 +15,12 @@ from .services import (
     format_ward_pasture_summary,
     get_ward_pasture_summary,
 )
-from .views import _generate_trend_report, _report_factor_analysis, trend_report_poc
+from .views import (
+    _build_monthly_series,
+    _generate_trend_report,
+    _report_factor_analysis,
+    trend_report_poc,
+)
 
 
 class AggregationRegressionTests(SimpleTestCase):
@@ -63,12 +68,16 @@ class WaterPointViewTests(TestCase):
         self.assertIn("Import water points", out.getvalue())
 
 
-class ReportFactorAnalysisTests(SimpleTestCase):
+class ReportFactorAnalysisTests(TestCase):
     def test_missing_source_is_reported_as_unknown(self):
-        indicators = MagicMock()
-        indicators.order_by.return_value.values.return_value = [
-            {"period_start": date(2023, 1, 1), "value": 10.0, "source": None},
-        ]
+        WardIndicator.objects.create(
+            ward_code="w1",
+            indicator="ndvi",
+            period_start=date(2023, 1, 1),
+            value=10.0,
+            source="",
+            methodology_version="test",
+        )
         stats = MagicMock()
         stats.values.return_value = []
         water_points = MagicMock()
@@ -79,7 +88,6 @@ class ReportFactorAnalysisTests(SimpleTestCase):
         climate.first.return_value = None
 
         with patch("apps.geography.views.REPORT_FACTORS", {"ndvi": ("NDVI", "index", "low")}), \
-             patch("apps.geography.views.WardIndicator.objects.filter", return_value=indicators), \
              patch("apps.geography.views.WardStat.objects.exclude", return_value=stats), \
              patch("apps.geography.views.WaterPoint.objects.all", return_value=water_points), \
              patch("apps.geography.views.SeasonalOutlook.objects.all", return_value=outlook), \
@@ -87,6 +95,33 @@ class ReportFactorAnalysisTests(SimpleTestCase):
             analysis = _report_factor_analysis(None, None, None, "ndvi", [])
 
         self.assertEqual(analysis["factors"][0]["source"], "unknown")
+
+
+class ReportMonthlyAggregationTests(TestCase):
+    def test_monthly_series_averages_records_in_database(self):
+        for ward_code, period_start, value in (
+            ("w1", date(2023, 1, 1), 10.0),
+            ("w2", date(2023, 1, 1), 20.0),
+            ("w1", date(2023, 2, 1), 25.0),
+        ):
+            WardIndicator.objects.create(
+                ward_code=ward_code,
+                indicator="ndvi",
+                period_start=period_start,
+                value=value,
+                source="test",
+                methodology_version="test",
+            )
+
+        series = _build_monthly_series(WardIndicator.objects.filter(indicator="ndvi"))
+
+        self.assertEqual(
+            series,
+            [
+                {"month": "2023-01", "value": 15.0},
+                {"month": "2023-02", "value": 25.0},
+            ],
+        )
 
 
 class OpenRouterReportTests(SimpleTestCase):
@@ -142,10 +177,9 @@ class TrendReportContractTests(TestCase):
         req = RequestFactory().get("/api/v1/boundaries/trend-report/?indicator=ndvi")
 
         mock_qs = MagicMock()
-        mock_qs.filter.return_value = mock_qs
-        mock_qs.order_by.return_value.values.return_value = []
 
         with patch("apps.geography.views.WardIndicator.objects.filter", return_value=mock_qs), \
+             patch("apps.geography.views._build_monthly_series", return_value=[]), \
              self.assertLogs("apps.geography.views", level="WARNING") as logs:
             response = trend_report_poc(req)
 
@@ -158,14 +192,16 @@ class TrendReportContractTests(TestCase):
         )
 
         mock_qs = MagicMock()
-        mock_qs.filter.return_value = mock_qs
-        mock_qs.order_by.return_value.values.return_value = [
-            {"period_start": date(2023, 1, 1), "value": 10.0},
-            {"period_start": date(2023, 2, 1), "value": 12.0},
-            {"period_start": date(2023, 3, 1), "value": 14.0},
-        ]
 
         with patch("apps.geography.views.WardIndicator.objects.filter", return_value=mock_qs), \
+             patch(
+                 "apps.geography.views._build_monthly_series",
+                 return_value=[
+                     {"month": "2023-01", "value": 10.0},
+                     {"month": "2023-02", "value": 12.0},
+                     {"month": "2023-03", "value": 14.0},
+                 ],
+             ), \
              patch("apps.geography.views._seasonal_three_month_forecast", side_effect=ValueError("forecast failed")), \
              self.assertLogs("apps.geography.views", level="ERROR") as logs:
             response = trend_report_poc(req)
@@ -180,17 +216,20 @@ class TrendReportContractTests(TestCase):
             "/api/v1/boundaries/trend-report/?indicator=ndvi&ward_code=demo-ward&start_date=2023-01-01&end_date=2023-05-31&months=5&model=openai/gpt-4o-mini&prompt=Summarise%20the%20trend%20and%20forecast"
         )
 
-        mock_qs = MagicMock()
-        mock_qs.filter.return_value = mock_qs
-        mock_qs.order_by.return_value.values.return_value = [
-            {"period_start": date(2023, 1, 1), "value": 10.0},
-            {"period_start": date(2023, 2, 1), "value": 12.0},
-            {"period_start": date(2023, 3, 1), "value": 14.0},
-            {"period_start": date(2023, 4, 1), "value": 16.0},
-            {"period_start": date(2023, 5, 1), "value": 18.0},
-        ]
+        for month, value in enumerate((10.0, 12.0, 14.0, 16.0, 18.0), start=1):
+            WardIndicator.objects.create(
+                ward_code="demo-ward",
+                indicator="ndvi",
+                period_start=date(2023, month, 1),
+                value=value,
+                source="test",
+                methodology_version="test",
+            )
 
-        with patch("apps.geography.views.WardIndicator.objects.filter", return_value=mock_qs):
+        with patch(
+            "apps.geography.views._generate_trend_report",
+            return_value="Management brief",
+        ):
             response = trend_report_poc(req)
 
         self.assertEqual(response.status_code, 200)
@@ -203,12 +242,10 @@ class TrendReportContractTests(TestCase):
 
     def test_pasture_health_indicator_uses_composite_series(self):
         req = RequestFactory().get(
-            "/api/v1/boundaries/trend-report/?indicator=pasture_health&ward_code=ward-1&start_date=2024-01-01&end_date=2024-05-31&months=5"
+            "/api/v1/boundaries/trend-report/?indicator=pasture_health&start_date=2024-01-01&end_date=2024-05-31&months=5"
         )
 
-        mock_qs = MagicMock()
-        mock_qs.filter.return_value = mock_qs
-        mock_qs.order_by.return_value.values.return_value = [
+        records = [
             {"indicator": "vci", "period_start": date(2024, 1, 1), "value": 45.0},
             {"indicator": "ndvi", "period_start": date(2024, 1, 1), "value": 0.42},
             {"indicator": "rain_pon3", "period_start": date(2024, 1, 1), "value": 90.0},
@@ -225,8 +262,25 @@ class TrendReportContractTests(TestCase):
             {"indicator": "ndvi", "period_start": date(2024, 5, 1), "value": 0.65},
             {"indicator": "rain_pon3", "period_start": date(2024, 5, 1), "value": 140.0},
         ]
-        with patch("apps.geography.views.WardIndicator.objects.filter", return_value=mock_qs), \
-             patch("apps.geography.views._generate_trend_report", return_value="Pasture health management brief"):
+        for row in records:
+            WardIndicator.objects.create(
+                ward_code="ward-1",
+                indicator=row["indicator"],
+                period_start=row["period_start"],
+                value=row["value"],
+                source="test",
+                methodology_version="test",
+            )
+        WardIndicator.objects.create(
+            ward_code="ward-2",
+            indicator="vci",
+            period_start=date(2024, 1, 1),
+            value=55.0,
+            source="test",
+            methodology_version="test",
+        )
+
+        with patch("apps.geography.views._generate_trend_report", return_value="Pasture health management brief"):
             response = trend_report_poc(req)
 
         self.assertEqual(response.status_code, 200)
@@ -234,6 +288,7 @@ class TrendReportContractTests(TestCase):
         self.assertEqual(body["indicator"], "pasture_health")
         self.assertEqual(body["management_report"], "Pasture health management brief")
         self.assertGreater(len(body["series"]), 0)
+        self.assertEqual(body["series"][0]["value"], 56.75)
         self.assertLess(body["series"][0]["value"], 100)
 
 
