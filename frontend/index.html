@@ -418,6 +418,33 @@
         border-top: 1px solid var(--line);
         backdrop-filter: blur(12px);
       }
+      #sidebar .map-mode-switch {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 3px;
+        margin-bottom: 12px;
+        padding: 3px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--paper);
+      }
+      #sidebar .map-mode-switch button {
+        min-width: 0;
+        padding: 7px 4px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      #sidebar .map-mode-switch button[aria-pressed="true"] {
+        background: var(--surface);
+        color: var(--ink);
+        box-shadow: 0 1px 3px rgba(20, 35, 38, 0.16);
+      }
       #mapExportDetails > summary {
         display: flex;
         align-items: center;
@@ -1343,12 +1370,13 @@
 
       <section id="mapToolsSec" class="sidebar-card">
         <h2>Map display</h2>
-        <label for="mapMode">Display mode</label>
-        <select id="mapMode">
-          <option value="single">Single indicator</option>
-          <option value="composite">Composite index</option>
-          <option value="overlay">Compare side-by-side</option>
-        </select>
+        <p class="control-label">Map view</p>
+        <div id="mapModeTabs" class="map-mode-switch" role="group" aria-label="Map display mode">
+          <button type="button" data-map-mode="single" aria-pressed="true">Single</button>
+          <button type="button" data-map-mode="overlay" aria-label="Compare side-by-side" aria-pressed="false">Compare</button>
+          <button type="button" data-map-mode="composite" aria-pressed="false">Composite</button>
+        </div>
+        <input id="mapMode" type="hidden" value="single" />
         <label for="mapPalette">Color palette</label>
         <select id="mapPalette">
           <option value="standard">Indicator-specific</option>
@@ -1362,7 +1390,7 @@
             <div id="mapCompositionControls" hidden>
               <p class="control-label" id="mapIndicatorLabel">Indicators</p>
               <div id="mapIndicatorList" role="group" aria-labelledby="mapIndicatorLabel"></div>
-              <p id="mapCompareHint" class="range-caveat" hidden>Choose exactly two indicators. They appear in separate, fully opaque maps with the same period, boundary level and synchronized navigation.</p>
+              <p id="mapCompareHint" class="range-caveat" hidden>Two indicators are selected to start. Choose any two; they appear in separate, fully opaque maps with the same period, boundary level and synchronized navigation.</p>
               <div id="mapWeightWrap" hidden>
                 <label for="mapWeightMode">Composite weights</label>
                 <select id="mapWeightMode">
@@ -1599,7 +1627,7 @@
         constFocus: "",
         water: [],
         waterVisible: true,
-        conflictLayerVisible: true,
+        conflictLayerVisible: false,
         wardStats: {},
         population: {},
         populationVisible: false,
@@ -2445,7 +2473,12 @@
               id: l.id + "-fill",
               type: "fill",
               source: l.id,
-              paint: { "fill-color": l.color, "fill-opacity": 0, "fill-opacity-transition": { duration: 350 } },
+              paint: {
+                "fill-color": l.color,
+                "fill-color-transition": { duration: MAP_COLOR_TRANSITION_MS },
+                "fill-opacity": 0,
+                "fill-opacity-transition": { duration: 350 },
+              },
             });
             map.addLayer({
               id: l.id + "-line",
@@ -2643,7 +2676,12 @@
                   id: layer.id + "-fill",
                   type: "fill",
                   source: layer.id,
-                  paint: { "fill-color": layer.color, "fill-opacity": 0 },
+                  paint: {
+                    "fill-color": layer.color,
+                    "fill-color-transition": { duration: MAP_COLOR_TRANSITION_MS },
+                    "fill-opacity": 0,
+                    "fill-opacity-transition": { duration: 350 },
+                  },
                 });
                 compareMap.addLayer({
                   id: layer.id + "-line",
@@ -3236,6 +3274,9 @@
         viridis: ["#8c510a", "#d8b365", "#f5f5f5", "#5ab4ac", "#01665e"],
         cividis: ["#542788", "#998ec3", "#f7f7f7", "#f1a340", "#b35806"],
       };
+      const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
+      const MAP_COLOR_TRANSITION_MS = REDUCED_MOTION.matches ? 0 : 520;
+      const PLAYBACK_STEP_MS = 700;
       function samplePaletteColor(colors, position) {
         const scaled = Math.max(0, Math.min(1, position)) * (colors.length - 1);
         const lower = Math.min(colors.length - 2, Math.floor(scaled));
@@ -4527,6 +4568,9 @@
         $("mapCompareHint").hidden = S.mapMode !== "overlay";
         $("mapCompositeHint").hidden = S.mapMode !== "composite";
         $("mapMode").value = S.mapMode;
+        $("mapModeTabs").querySelectorAll("[data-map-mode]").forEach((button) => {
+          button.setAttribute("aria-pressed", String(button.dataset.mapMode === S.mapMode));
+        });
         $("mapPalette").value = S.mapPalette;
         $("mapWeightMode").value = S.mapWeightMode;
 
@@ -4660,12 +4704,12 @@
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 6px">
       <p id="indNote" style="font-size:13px;color:var(--muted);margin:0;flex:1"></p>
       <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:0;white-space:nowrap">
-        <input id="conflictToggle" type="checkbox" checked /> Conflict layer
+        <input id="conflictToggle" type="checkbox" /> Conflict layer
       </label>
     </div>
     <div id="indCtl" hidden><input type="range" id="indT" min="0" max="0" value="0" aria-label="Period">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b id="indDate"></b>
-      <span><button id="play" class="mini" type="button">Play</button> <button id="latest" class="mini" type="button">Latest</button></span></div>
+      <span><button id="play" class="mini" type="button" aria-pressed="false">Play</button> <button id="latest" class="mini" type="button">Latest</button></span></div>
       <div class="legend" id="legend"></div><div class="lg"><span id="lgMin"></span><span id="lgMax"></span></div>
       <p id="lgTag" style="font-size:12px;color:var(--muted);margin:6px 0 0"></p></div>`;
         $("kpis").innerHTML = "";
@@ -4676,11 +4720,21 @@
         if (hasChart()) Chart.defaults.font.family = '"Atkinson Hyperlegible",system-ui,sans-serif';
         renderMapIndicatorChoices();
         $("indSel").onchange = (e) => setInd(e.target.value);
+        $("mapModeTabs").onclick = (e) => {
+          const button = e.target.closest("[data-map-mode]");
+          if (!button) return;
+          $("mapMode").value = button.dataset.mapMode;
+          $("mapMode").dispatchEvent(new Event("change", { bubbles: true }));
+        };
         $("mapMode").onchange = (e) => {
           S.mapMode = e.target.value;
           $("mapCompositionDetails").open = S.mapMode !== "single";
           if (S.mapMode === "overlay" && S.mapIndicators.length > 2) {
             S.mapIndicators = S.mapIndicators.slice(0, 2);
+          }
+          if (S.mapMode === "overlay" && S.mapIndicators.length < 2) {
+            const primary = X.ind && IND[X.ind] ? X.ind : S.mapIndicators[0] || "vci3";
+            S.mapIndicators = [primary, primary === "vci3" ? "rain_pon3" : "vci3"];
           }
           renderMapIndicatorChoices();
           void refreshMapComposition();
@@ -4718,21 +4772,29 @@
         $("hm").onclick = (e) => hmHit(e, true);
       }
       const haltPlay = () => {
-        clearInterval(X.timer);
+        clearTimeout(X.timer);
         X.timer = null;
         const b = $("play");
-        if (b) b.textContent = "Play";
+        if (b) {
+          b.textContent = "Play";
+          b.setAttribute("aria-pressed", "false");
+        }
       };
       function play() {
         const D = cur();
         if (!D) return;
         if (X.p >= D.periods.length - 1) X.p = Math.max(0, D.periods.length - 36);
-        $("play").textContent = "Pause";
-        X.timer = setInterval(() => {
+        const button = $("play");
+        button.textContent = "Pause";
+        button.setAttribute("aria-pressed", "true");
+        refresh();
+        const advance = () => {
           if (X.p >= D.periods.length - 1) return haltPlay();
           X.p++;
           refresh();
-        }, 600);
+          X.timer = setTimeout(advance, PLAYBACK_STEP_MS);
+        };
+        X.timer = setTimeout(advance, PLAYBACK_STEP_MS);
       }
       async function setInd(id) {
         haltPlay();
@@ -4866,7 +4928,6 @@
         $("indT").value = X.p;
         $("indDate").textContent = `Period: ${D.periods[X.p]}`;
         renderIndicatorLegendDetails();
-        if (!mapReady) return;
         paintIndicator();
         kpis();
         if (hasChart()) {
@@ -4922,7 +4983,7 @@
             options: {
               indexAxis: "y",
               maintainAspectRatio: false,
-              animation: { duration: 250 },
+              animation: { duration: REDUCED_MOTION.matches ? 0 : 250 },
               plugins: { legend: { display: false } },
               scales: {
                 y: { ticks: { font: { size: 9 }, autoSkip: false } },
@@ -4939,7 +5000,7 @@
         }
       }
       function trend() {
-        if (!mapReady || !hasChart() || !cur()) return;
+        if (!hasChart() || !cur()) return;
         const D = cur(),
           I = IND[X.ind],
           t = S.sel
@@ -4961,7 +5022,7 @@
           {
             label: I.label,
             data: vals,
-            borderColor: S.mapPalette === "standard" ? LV[idx(t.level)].color : chartIndicatorColor(X.ind),
+            borderColor: chartIndicatorColor(X.ind),
             borderWidth: 2,
             pointRadius: vals.map((_, i) => (i === vals.length - 1 ? 5 : 0)),
             spanGaps: false,
@@ -4983,7 +5044,7 @@
             data,
             options: {
               maintainAspectRatio: false,
-              animation: false,
+              animation: { duration: REDUCED_MOTION.matches ? 0 : 300 },
               plugins: { legend: { display: false } },
               scales: {
                 x: { ticks: { maxTicksLimit: 6, font: { size: 10 } } },
