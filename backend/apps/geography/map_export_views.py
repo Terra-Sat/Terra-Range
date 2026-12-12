@@ -121,6 +121,37 @@ def _raster_dimensions(bounds, band_count):
     return width, height
 
 
+def _export_metadata(raw_metadata):
+    if raw_metadata is None:
+        return {}
+    if not isinstance(raw_metadata, dict):
+        raise ValueError("Export metadata must be an object.")
+    map_mode = raw_metadata.get("map_mode")
+    if map_mode is not None and (
+        not isinstance(map_mode, str)
+        or map_mode not in {"single", "composite", "overlay", "conflict"}
+    ):
+        raise ValueError("Map mode metadata is invalid.")
+    period = raw_metadata.get("period")
+    if period is not None and (not isinstance(period, str) or len(period) > 40):
+        raise ValueError("Map period metadata is invalid.")
+    visualization = raw_metadata.get("visualization")
+    if visualization is not None and not isinstance(visualization, dict):
+        raise ValueError("Visualization metadata must be an object.")
+    try:
+        visualization_json = json.dumps(visualization or {}, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        raise ValueError("Visualization metadata must contain JSON-compatible values.") from None
+    if len(visualization_json) > 20_000:
+        raise ValueError("Visualization metadata is too large.")
+    metadata = {"MAP_VISUALIZATION": visualization_json}
+    if map_mode is not None:
+        metadata["MAP_MODE"] = map_mode
+    if period is not None:
+        metadata["MAP_PERIOD"] = period
+    return metadata
+
+
 @require_POST
 def geotiff_export(request):
     if request.META.get("CONTENT_LENGTH", "").isdigit() and int(request.META["CONTENT_LENGTH"]) > MAX_REQUEST_BYTES:
@@ -137,6 +168,10 @@ def geotiff_export(request):
         return JsonResponse({"error": "Request body must contain valid JSON."}, status=400)
     try:
         collection, bands, bounds_state = _parse_feature_collection(payload)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    try:
+        export_metadata = _export_metadata(payload.get("metadata"))
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     gdal_create = shutil.which("gdal_create")
@@ -171,6 +206,8 @@ def geotiff_export(request):
             ]
             for index, band in enumerate(bands, start=1):
                 create_command.extend(["-mo", f"BAND_{index}={band['label']}"])
+            for key, value in export_metadata.items():
+                create_command.extend(["-mo", f"{key}={value}"])
             create_command.append(str(raster_path))
             subprocess.run(
                 create_command,

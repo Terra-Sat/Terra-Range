@@ -74,6 +74,31 @@ class WaterPointViewTests(TestCase):
 
 
 class MapExportTests(SimpleTestCase):
+    def test_geotiff_export_rejects_invalid_visualization_metadata(self):
+        payload = {
+            "type": "FeatureCollection",
+            "bands": [{"key": "v0", "label": "Value"}],
+            "features": [{
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[36.0, 2.0], [36.1, 2.0], [36.1, 2.1], [36.0, 2.1], [36.0, 2.0]]],
+                },
+                "properties": {"v0": 42.0},
+            }],
+            "metadata": {"map_mode": []},
+        }
+        request = RequestFactory().post(
+            "/api/v1/boundaries/map-export/geotiff/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+        response = geotiff_export(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Map mode metadata is invalid", json.loads(response.content)["error"])
+
     @skipUnless(
         all(shutil.which(tool) for tool in ("gdal_create", "gdal_rasterize", "gdalinfo")),
         "GDAL CLI tools are unavailable",
@@ -93,6 +118,14 @@ class MapExportTests(SimpleTestCase):
                 },
                 "properties": {"v0": 42.0, "v1": 80.0},
             }],
+            "metadata": {
+                "map_mode": "overlay",
+                "period": "2025-01-01",
+                "visualization": {
+                    "no_data_color": "#8f9894",
+                    "layers": [{"label": "VCI", "min": 0, "max": 100, "stops": [[0, "#a63603"], [100, "#1a9641"]]}],
+                },
+            },
         }
         request = RequestFactory().post(
             "/api/v1/boundaries/map-export/geotiff/",
@@ -116,6 +149,8 @@ class MapExportTests(SimpleTestCase):
             ).stdout
         self.assertIn("Band 2", info)
         self.assertIn("WGS 84", info)
+        self.assertIn("MAP_VISUALIZATION", info)
+        self.assertIn("MAP_MODE=overlay", info)
 
     def test_geotiff_request_is_validated_and_rasterized(self):
         payload = {

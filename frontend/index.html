@@ -179,11 +179,20 @@
         color: var(--muted);
         margin: 6px 0;
       }
+      .map-composition-entry { margin: 8px 0; }
+      .map-composition-entry > div:first-child {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
       .map-legend-ramp {
         height: 9px;
         border-radius: 5px;
         margin: 4px 0;
       }
+      .map-legend-range { display: flex; justify-content: space-between; font-size: 10px; }
+      .map-no-data-key { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; }
+      .map-no-data-swatch { width: 10px; height: 10px; border-radius: 2px; background: #8f9894; }
       #mapExportButtons {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1031,6 +1040,7 @@
           <button type="button" data-map-export="csv">CSV data</button>
           <button type="button" data-map-export="geotiff">GeoTIFF</button>
         </div>
+        <p class="range-caveat">PNG/SVG include the title, period and color legend. GeoJSON/CSV carry map colors; GeoTIFF bands carry the visualization ramp metadata.</p>
         <p id="mapToolsStatus" role="status" aria-live="polite">Map downloads use the current boundary level, focus and period.</p>
       </section>
 
@@ -3011,17 +3021,24 @@
           const stops = COMPOSITE_STOPS;
           const gradient = stops.map(([value, color]) => `${color} ${value}%`).join(", ");
           legend.innerHTML =
-            `<b>Relative composite · 0–100</b><div class="map-legend-ramp" style="background:linear-gradient(90deg,${gradient})"></div>` +
-            `<div>Lower relative value <span style="float:right">Higher relative value</span></div>`;
+            `<div class="map-composition-entry"><div><b>Relative composite · 0–100</b><span>100% opacity</span></div>` +
+            `<div class="map-legend-ramp" style="background:linear-gradient(90deg,${gradient})"></div>` +
+            `<div class="map-legend-range"><span>Lower relative value</span><span>Higher relative value</span></div></div>` +
+            `<span class="map-no-data-key"><span class="map-no-data-swatch"></span>No data</span>`;
           return;
         }
         if (S.mapMode === "overlay") {
-          legend.innerHTML = data.ids.map((id) => {
+          const topIndicator = data.ids[data.ids.length - 1];
+          legend.innerHTML = data.ids.map((id, index) => {
             const stops = IND[id].stops;
             const min = stops[0][0], max = stops[stops.length - 1][0];
             const gradient = stops.map(([value, color]) => `${color} ${((value - min) / (max - min)) * 100}%`).join(", ");
-            return `<div><b>${esc(IND[id].label)}</b><div class="map-legend-ramp" style="background:linear-gradient(90deg,${gradient})"></div></div>`;
-          }).join("");
+            const isTop = id === topIndicator;
+            const opacity = isTop ? 100 : 36;
+            return `<div class="map-composition-entry"><div><b>${esc(IND[id].label)}</b><span>${isTop ? "TOP" : "BELOW"} · ${opacity}%</span></div>` +
+              `<div class="map-legend-ramp" style="background:linear-gradient(90deg,${gradient})"></div>` +
+              `<div class="map-legend-range"><span>${min}</span><span>${max}</span></div></div>`;
+          }).join("") + `<span class="map-no-data-key"><span class="map-no-data-swatch"></span>No data</span>`;
           return;
         }
         legend.textContent = "";
@@ -3057,14 +3074,14 @@
               map.setPaintProperty(layerId, "fill-color", compositeExpr());
               map.setPaintProperty(layerId, "fill-opacity", [
                 "case",
-                ["boolean", ["feature-state", "sel"], false], 0.9,
-                ["boolean", ["feature-state", "hover"], false], 0.85,
+                ["boolean", ["feature-state", "sel"], false], 1,
+                ["boolean", ["feature-state", "hover"], false], 1,
                 ["boolean", ["feature-state", "dim"], false], 0.15,
-                0.75,
+                1,
               ]);
             }
           } else {
-            const opacity = data.ids.length > 1 ? 0.36 : 0.68;
+            const topIndicator = data.ids[data.ids.length - 1];
             data.ids.forEach((id) => {
               const stateKey = `overlay_${id}`;
               S.feats[S.level].forEach((feature) => {
@@ -3088,7 +3105,7 @@
                 "case",
                 ["<", ["coalesce", ["feature-state", stateKey], -9999], -9000], 0.2,
                 ["boolean", ["feature-state", "dim"], false], 0.08,
-                opacity,
+                id === topIndicator ? 1 : 0.36,
               ]);
             });
           }
@@ -3111,10 +3128,10 @@
         }
         map.setPaintProperty(S.level + "-fill", "fill-opacity", [
           "case",
-          ["boolean", ["feature-state", "sel"], false], 0.9,
-          ["boolean", ["feature-state", "hover"], false], 0.85,
+          ["boolean", ["feature-state", "sel"], false], 1,
+          ["boolean", ["feature-state", "hover"], false], 1,
           ["boolean", ["feature-state", "dim"], false], 0.15,
-          0.75,
+          1,
         ]);
         const v = valsAt(S.level, X.p);
         S.feats[S.level].forEach((f) => {
@@ -3122,6 +3139,66 @@
           map.setFeatureState({ source: S.level, id: f.id }, { val: o && o.v != null ? o.v : -9999 });
         });
         updateMapToolsStatus(data);
+      }
+
+      function mapLegendEntries(data) {
+        if (data.conflict) {
+          return [{
+            label: "Ward conflict score",
+            min: 0,
+            max: 100,
+            stops: [[0, "#4ade80"], [20, "#a3e635"], [35, "#fbbf24"], [55, "#ea580c"], [75, "#7f1d1d"]],
+            opacity: 1,
+            top: true,
+          }];
+        }
+        if (S.mapMode === "composite") {
+          return [{
+            label: "Relative composite index",
+            min: 0,
+            max: 100,
+            stops: COMPOSITE_STOPS,
+            opacity: 1,
+            top: true,
+          }];
+        }
+        if (S.mapMode === "overlay") {
+          return data.ids.map((id, index) => {
+            const stops = IND[id].stops;
+            return {
+              id,
+              label: IND[id].label,
+              min: stops[0][0],
+              max: stops[stops.length - 1][0],
+              stops,
+              opacity: index === data.ids.length - 1 ? 1 : 0.36,
+              top: index === data.ids.length - 1,
+            };
+          });
+        }
+        if (X.ind && IND[X.ind]) {
+          const stops = IND[X.ind].stops;
+          return [{
+            id: X.ind,
+            label: IND[X.ind].label,
+            min: stops[0][0],
+            max: stops[stops.length - 1][0],
+            stops,
+            opacity: 1,
+            top: true,
+          }];
+        }
+        return [{ label: "Administrative boundaries", color: LV.find((layer) => layer.id === S.level)?.color || "#64748b" }];
+      }
+
+      function mapColorForRow(data, row) {
+        if (data.conflict) return conflictColorAt(row.values.conflict_risk);
+        if (S.mapMode === "composite") return colorFromStops(COMPOSITE_STOPS, row.composite);
+        if (S.mapMode === "overlay") {
+          const topIndicator = data.ids[data.ids.length - 1];
+          return topIndicator ? colorAt(topIndicator, row.values[topIndicator]) : NODATA;
+        }
+        return X.ind ? colorAt(X.ind, row.values[X.ind]) : (LV.find((layer) => layer.id === S.level)?.color || "#64748b");
       }
 
       function mapExportPayload() {
@@ -3157,6 +3234,7 @@
             boundary_level: S.level,
             period: data.activePeriod || "",
             map_mode: data.conflict ? "conflict" : S.mapMode,
+            map_color: mapColorForRow(data, row),
           };
           if (data.conflict) {
             properties.conflict_risk = row.values.conflict_risk;
@@ -3171,6 +3249,7 @@
             data.ids.forEach((id, index) => {
               properties[id] = row.values[id];
               properties[`v${index}`] = row.values[id];
+              properties[`color_${id}`] = colorAt(id, row.values[id]);
             });
             properties.value = row.values[data.ids[0]];
           } else if (X.ind) {
@@ -3198,6 +3277,19 @@
               map_mode: data.conflict ? "conflict" : S.mapMode,
               selected_indicators: data.ids,
               weights,
+              visualization: {
+                no_data_color: NODATA,
+                layers: mapLegendEntries(data).map(({ id, label, min, max, stops, color, opacity, top }) => ({
+                  id: id || null,
+                  label,
+                  min: min ?? null,
+                  max: max ?? null,
+                  stops: stops || null,
+                  color: color || null,
+                  opacity,
+                  top,
+                })),
+              },
               composite_normalization: S.mapMode === "composite"
                 ? "Per-indicator min-max across visible map units in this month; available indicators are combined per unit and missing values are excluded with weights renormalized."
                 : null,
@@ -3216,13 +3308,43 @@
       }
       function mapCsv(payload) {
         const ids = payload.data.conflict ? ["conflict_risk"] : payload.data.ids;
-        const fields = ["code", "name", "boundary_level", "period", ...ids];
+        const fields = ["code", "name", "boundary_level", "period", ...ids, "map_color"];
+        if (S.mapMode === "overlay") fields.push(...ids.map((id) => `color_${id}`));
         if (S.mapMode === "composite") fields.push("composite_score");
         const lines = [fields.map(csvCell).join(",")];
         payload.collection.features.forEach((feature) => {
           lines.push(fields.map((field) => csvCell(feature.properties[field])).join(","));
         });
         return new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      }
+      function svgLegendMarkup(entries, width, y, dark) {
+        const ink = dark ? "#e6e8e6" : "#1f2933";
+        const muted = dark ? "#a3adb0" : "#52606d";
+        const barWidth = Math.max(100, Math.min(300, width - 32));
+        const title = `<text x="14" y="${y + 15}" fill="${ink}" font-family="sans-serif" font-size="12" font-weight="700">Map legend</text>`;
+        if (!entries.length) {
+          return `${title}<text x="14" y="${y + 36}" fill="${muted}" font-family="sans-serif" font-size="10">No indicator values selected</text>`;
+        }
+        const defs = [];
+        const rows = entries.map((entry, index) => {
+          const rowY = y + 24 + index * 42;
+          const label = entry.label + (entry.id && S.mapMode === "overlay"
+            ? entry.top ? " · TOP · 100%" : ` · BELOW · ${Math.round(entry.opacity * 100)}%`
+            : "");
+          const labelMarkup = `<text x="14" y="${rowY + 10}" fill="${ink}" font-family="sans-serif" font-size="10">${esc(label)}</text>`;
+          if (!entry.stops?.length) {
+            return `${labelMarkup}<rect x="14" y="${rowY + 16}" width="18" height="10" rx="2" fill="${entry.color || "#64748b"}"/>`;
+          }
+          const gradientId = `map-legend-${index}`;
+          defs.push(`<linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="0%">${entry.stops.map(([value, color]) => {
+            const offset = ((value - entry.min) / (entry.max - entry.min)) * 100;
+            return `<stop offset="${offset}%" stop-color="${color}"/>`;
+          }).join("")}</linearGradient>`);
+          return `${labelMarkup}<rect x="14" y="${rowY + 16}" width="${barWidth}" height="10" rx="3" fill="url(#${gradientId})"/><text x="14" y="${rowY + 37}" fill="${muted}" font-family="sans-serif" font-size="9">${esc(String(entry.min))}</text><text x="${barWidth + 14}" y="${rowY + 37}" text-anchor="end" fill="${muted}" font-family="sans-serif" font-size="9">${esc(String(entry.max))}</text>`;
+        });
+        const noDataY = y + 30 + entries.length * 42;
+        const noData = `<rect x="14" y="${noDataY}" width="12" height="10" fill="${NODATA}"/><text x="32" y="${noDataY + 9}" fill="${muted}" font-family="sans-serif" font-size="9">No data</text>`;
+        return `<defs>${defs.join("")}</defs>${title}${rows.join("")}${noData}`;
       }
       function svgPathForGeometry(geometry) {
         if (!geometry || !map) return "";
@@ -3241,7 +3363,12 @@
       function svgMapBlob(payload) {
         const width = Math.max(1, map.getContainer().clientWidth);
         const mapHeight = Math.max(1, map.getContainer().clientHeight);
-        const header = 46, footer = 36, height = mapHeight + header + footer;
+        const header = 46;
+        const entries = mapLegendEntries(payload.data);
+        const legendTop = header + mapHeight + 8;
+        const legendHeight = entries.length ? 66 + entries.length * 42 : 52;
+        const height = legendTop + legendHeight + 8;
+        const dark = isDark();
         const title = payload.data.conflict
           ? "Ward conflict score"
           : S.mapMode === "composite"
@@ -3251,15 +3378,15 @@
               : X.ind ? IND[X.ind].label : "Administrative boundaries";
         const subtitle = `${S.level} · ${payload.data.activePeriod || "period unavailable"}`;
         const features = payload.collection.features;
-        let paths = "";
+        let paths = "", outlines = "";
         features.forEach((feature) => {
           const path = svgPathForGeometry(feature.geometry);
           if (!path) return;
           if (S.mapMode === "overlay" && !payload.data.conflict) {
-            payload.data.ids.forEach((id) => {
+            payload.data.ids.forEach((id, index) => {
               const value = feature.properties[id];
-              if (!Number.isFinite(value)) return;
-              paths += `<path d="${path}" fill="${colorAt(id, value)}" fill-opacity="0.36" fill-rule="evenodd" stroke="#334155" stroke-width="0.8"/>`;
+              const isTop = index === payload.data.ids.length - 1;
+              paths += `<path d="${path}" fill="${colorAt(id, value)}" fill-opacity="${Number.isFinite(value) ? (isTop ? 1 : 0.36) : 0.2}" fill-rule="evenodd"/>`;
             });
           } else {
             const value = S.mapMode === "composite"
@@ -3272,11 +3399,12 @@
               : S.mapMode === "composite"
                 ? colorFromStops(COMPOSITE_STOPS, value)
                 : X.ind ? colorAt(X.ind, value) : "#64748b";
-            paths += `<path d="${path}" fill="${color}" fill-rule="evenodd" stroke="#334155" stroke-width="0.8"/>`;
+            paths += `<path d="${path}" fill="${color}" fill-rule="evenodd"/>`;
           }
+          outlines += `<path d="${path}" fill="none" stroke="${dark ? "#1f2933" : "#334155"}" stroke-width="0.8"/>`;
         });
         const overlayLabels = S.mapMode === "overlay" && !payload.data.conflict
-          ? payload.data.ids.map((id) => IND[id].label).join(" · ")
+          ? `Last selected layer is on top at 100% opacity; earlier layers are below at 36%. ${payload.data.ids.map((id) => IND[id].label).join(" · ")}`
           : S.mapMode === "composite"
             ? "Relative 0-100 · not a risk score · not comparable across months"
             : payload.data.conflict
@@ -3284,13 +3412,96 @@
               : (X.ind ? IND[X.ind].note : "Administrative boundary map");
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="map-title map-desc">
           <title id="map-title">${esc(title)}</title><desc id="map-desc">${esc(subtitle)}. ${esc(overlayLabels)}</desc>
-          <rect width="100%" height="100%" fill="${isDark() ? "#111517" : "#f4f5f2"}"/>
-          <text x="14" y="21" fill="${isDark() ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="16" font-weight="700">${esc(title)}</text>
-          <text x="14" y="38" fill="${isDark() ? "#a3adb0" : "#52606d"}" font-family="sans-serif" font-size="11">${esc(subtitle)}</text>
-          <g transform="translate(0 ${header})"><rect width="${width}" height="${mapHeight}" fill="${isDark() ? "#1a2022" : "#e9eee9"}"/>${paths}</g>
-          <text x="14" y="${height - 12}" fill="${isDark() ? "#a3adb0" : "#52606d"}" font-family="sans-serif" font-size="11">${esc(overlayLabels)}</text>
+          <rect width="100%" height="100%" fill="${dark ? "#111517" : "#f4f5f2"}"/>
+          <text x="14" y="21" fill="${dark ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="16" font-weight="700">${esc(title)}</text>
+          <text x="14" y="38" fill="${dark ? "#a3adb0" : "#52606d"}" font-family="sans-serif" font-size="11">${esc(subtitle)}</text>
+          <g transform="translate(0 ${header})"><rect width="${width}" height="${mapHeight}" fill="${dark ? "#1a2022" : "#e9eee9"}"/>${paths}${outlines}</g>
+          ${svgLegendMarkup(entries, width, legendTop, dark)}
         </svg>`;
         return new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+      }
+      function drawCanvasLegend(ctx, entries, width, y, dark) {
+        const ink = dark ? "#e6e8e6" : "#1f2933";
+        const muted = dark ? "#a3adb0" : "#52606d";
+        ctx.fillStyle = ink;
+        ctx.font = "700 12px sans-serif";
+        ctx.fillText("Map legend", 14, y + 15);
+        if (!entries.length) {
+          ctx.fillStyle = muted;
+          ctx.font = "10px sans-serif";
+          ctx.fillText("No indicator values selected", 14, y + 34);
+          return;
+        }
+        entries.forEach((entry, index) => {
+          const rowY = y + 22 + index * 42;
+          const layerOrder = entry.id && S.mapMode === "overlay"
+            ? entry.top ? " · TOP · 100%" : ` · BELOW · ${Math.round(entry.opacity * 100)}%`
+            : "";
+          ctx.fillStyle = ink;
+          ctx.font = "10px sans-serif";
+          ctx.fillText(entry.label + layerOrder, 14, rowY + 10, Math.max(100, width - 28));
+          if (!entry.stops?.length) {
+            ctx.fillStyle = entry.color || "#64748b";
+            ctx.fillRect(14, rowY + 16, 18, 10);
+            return;
+          }
+          const barWidth = Math.max(100, Math.min(300, width - 32));
+          const gradient = ctx.createLinearGradient(14, rowY + 20, 14 + barWidth, rowY + 20);
+          entry.stops.forEach(([value, color]) => {
+            gradient.addColorStop(Math.max(0, Math.min(1, (value - entry.min) / (entry.max - entry.min))), color);
+          });
+          ctx.fillStyle = gradient;
+          ctx.fillRect(14, rowY + 16, barWidth, 10);
+          ctx.fillStyle = muted;
+          ctx.font = "9px sans-serif";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(String(entry.min), 14, rowY + 37);
+          ctx.textAlign = "right";
+          ctx.fillText(String(entry.max), 14 + barWidth, rowY + 37);
+          ctx.textAlign = "left";
+        });
+        const noDataY = y + 28 + entries.length * 42;
+        ctx.fillStyle = NODATA;
+        ctx.fillRect(14, noDataY, 12, 10);
+        ctx.fillStyle = muted;
+        ctx.font = "9px sans-serif";
+        ctx.fillText("No data", 32, noDataY + 9);
+      }
+      async function pngMapBlob(payload) {
+        const source = map.getCanvas();
+        const cssWidth = Math.max(1, map.getContainer().clientWidth);
+        const mapHeight = Math.max(1, map.getContainer().clientHeight);
+        const pixelRatio = source.width / cssWidth;
+        const header = 52;
+        const entries = mapLegendEntries(payload.data);
+        const legendHeight = entries.length ? 58 + entries.length * 42 : 46;
+        const output = document.createElement("canvas");
+        output.width = Math.round(cssWidth * pixelRatio);
+        output.height = Math.round((header + mapHeight + legendHeight) * pixelRatio);
+        const context = output.getContext("2d");
+        if (!context) throw new Error("Browser could not prepare the map image canvas.");
+        context.scale(pixelRatio, pixelRatio);
+        const dark = isDark();
+        context.fillStyle = dark ? "#111517" : "#f4f5f2";
+        context.fillRect(0, 0, cssWidth, header + mapHeight + legendHeight);
+        context.fillStyle = dark ? "#e6e8e6" : "#1f2933";
+        context.font = "700 16px sans-serif";
+        const title = payload.data.conflict
+          ? "Ward conflict score"
+          : S.mapMode === "composite"
+            ? "Relative composite index"
+            : S.mapMode === "overlay"
+              ? "Indicator layer comparison"
+              : X.ind ? IND[X.ind].label : "Administrative boundaries";
+        context.fillText(title, 14, 21, cssWidth - 28);
+        context.fillStyle = dark ? "#a3adb0" : "#52606d";
+        context.font = "11px sans-serif";
+        context.fillText(`${S.level} · ${payload.data.activePeriod || "period unavailable"}`, 14, 39);
+        context.drawImage(source, 0, header, cssWidth, mapHeight);
+        drawCanvasLegend(context, entries, cssWidth, header + mapHeight + 4, dark);
+        return new Promise((resolve, reject) => {
+          output.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Browser could not encode the map image.")), "image/png");
+        });
       }
       function colorFromStops(stops, value) {
         if (!Number.isFinite(value)) return NODATA;
@@ -3326,11 +3537,10 @@
           const payload = mapExportPayload();
           $("mapToolsStatus").textContent = `Preparing ${format.toUpperCase()} download…`;
           if (format === "png") {
-            const blob = await new Promise((resolve, reject) => {
-              map.getCanvas().toBlob((image) => image ? resolve(image) : reject(new Error("Browser could not encode the map canvas.")), "image/png");
-            });
-            downloadBlob(blob, exportFilename("png", payload.data));
+            if (!mapReady) throw new Error("Map image export requires WebGL map rendering; use GeoJSON or CSV for data-only downloads.");
+            downloadBlob(await pngMapBlob(payload), exportFilename("png", payload.data));
           } else if (format === "svg") {
+            if (!mapReady) throw new Error("SVG map export requires WebGL map rendering; use GeoJSON or CSV for data-only downloads.");
             downloadBlob(svgMapBlob(payload), exportFilename("svg", payload.data));
           } else if (format === "geojson") {
             downloadBlob(new Blob([JSON.stringify(payload.collection)], { type: "application/geo+json;charset=utf-8" }), exportFilename("geojson", payload.data));
@@ -3345,7 +3555,12 @@
                 "Content-Type": "application/json",
                 ...(token ? { "X-CSRFToken": decodeURIComponent(token) } : {}),
               },
-              body: JSON.stringify({ features: payload.collection.features, bands: payload.bands, type: "FeatureCollection" }),
+              body: JSON.stringify({
+                features: payload.collection.features,
+                bands: payload.bands,
+                metadata: payload.collection.metadata,
+                type: "FeatureCollection",
+              }),
             });
             if (!response.ok) {
               let detail = `GeoTIFF export returned ${response.status}`;
@@ -3441,14 +3656,19 @@
 
         $("mapIndicatorList").querySelectorAll("[data-map-indicator]").forEach((input) => {
           input.onchange = () => {
-            const selected = [...$("mapIndicatorList").querySelectorAll("[data-map-indicator]:checked")]
-              .map((item) => item.dataset.mapIndicator);
-            if (selected.length > 8) {
+            const selected = new Set(
+              [...$("mapIndicatorList").querySelectorAll("[data-map-indicator]:checked")]
+                .map((item) => item.dataset.mapIndicator),
+            );
+            if (selected.size > 8) {
               input.checked = false;
               $("mapToolsStatus").textContent = "Select no more than eight indicators at once.";
               return;
             }
-            S.mapIndicators = selected;
+            const id = input.dataset.mapIndicator;
+            S.mapIndicators = input.checked
+              ? [...S.mapIndicators.filter((item) => selected.has(item) && item !== id), id]
+              : S.mapIndicators.filter((item) => selected.has(item));
             renderMapIndicatorChoices();
             void refreshMapComposition();
           };
