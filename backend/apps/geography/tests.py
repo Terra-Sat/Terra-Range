@@ -15,7 +15,7 @@ from .services import (
     format_ward_pasture_summary,
     get_ward_pasture_summary,
 )
-from .views import _report_factor_analysis, trend_report_poc
+from .views import _generate_trend_report, _report_factor_analysis, trend_report_poc
 
 
 class AggregationRegressionTests(SimpleTestCase):
@@ -87,6 +87,26 @@ class ReportFactorAnalysisTests(SimpleTestCase):
             analysis = _report_factor_analysis(None, None, None, "ndvi", [])
 
         self.assertEqual(analysis["factors"][0]["source"], "unknown")
+
+
+class OpenRouterReportTests(SimpleTestCase):
+    def test_slow_provider_logs_timeout_and_returns_fallback_report(self):
+        series = [{"month": "2023-01", "value": 10.0}]
+
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}), \
+             patch(
+                 "apps.geography.views.urllib.request.urlopen",
+                 side_effect=TimeoutError("provider timed out"),
+             ) as urlopen, \
+             self.assertLogs("apps.geography.views", level="ERROR") as logs:
+            report = _generate_trend_report(
+                "ndvi", None, series, {}, None, None, {"factors": []}
+            )
+
+        self.assertIn("AI summary unavailable", report)
+        self.assertLess(urlopen.call_args.kwargs["timeout"], 30)
+        self.assertIn("TimeoutError", logs.output[0])
+        self.assertIsNotNone(logs.records[0].exc_info)
 
 
 class TrendReportContractTests(TestCase):
