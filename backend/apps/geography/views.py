@@ -24,7 +24,7 @@ from django.db.models.functions import TruncMonth
 from django.http import Http404, JsonResponse
 
 from .models import ClimateIndex, SeasonalOutlook, WardIndicator, WardStat, WaterPoint
-from .services import build_pasture_health_series
+from .services import OPENROUTER_TIMEOUT_SECONDS, build_pasture_health_series
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +35,6 @@ OPENROUTER_MODELS = [
     "meta-llama/llama-3.1-8b-instruct",
     "deepseek/deepseek-chat-v3-0324",
 ]
-
-# Leave time for the endpoint to return a fallback before Gunicorn's default worker timeout.
-OPENROUTER_REPORT_TIMEOUT_SECONDS = 20
 
 # Real Aiven schema names discovered from PostgreSQL metadata.
 DEFAULT_LAYERS = {
@@ -763,7 +760,7 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=OPENROUTER_REPORT_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(req, timeout=OPENROUTER_TIMEOUT_SECONDS) as response:
             data = json.loads(response.read().decode("utf-8"))
             choices = data.get("choices") or []
             if choices:
