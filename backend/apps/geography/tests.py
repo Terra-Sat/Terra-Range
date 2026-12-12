@@ -90,6 +90,48 @@ class ReportFactorAnalysisTests(SimpleTestCase):
 
 
 class TrendReportContractTests(TestCase):
+    def test_post_without_body_returns_actionable_error_and_logs_warning(self):
+        req = RequestFactory().generic(
+            "POST",
+            "/api/v1/boundaries/trend-report-chat/",
+            data=b"",
+            content_type="application/json",
+        )
+
+        with self.assertLogs("apps.geography.views", level="WARNING") as logs:
+            response = trend_report_poc(req)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)["error"], "POST requests require a JSON body.")
+        self.assertIn("without a request body", logs.output[0])
+
+    def test_post_with_invalid_json_returns_actionable_error(self):
+        req = RequestFactory().generic(
+            "POST",
+            "/api/v1/boundaries/trend-report-chat/",
+            data=b"not-json",
+            content_type="application/json",
+        )
+
+        response = trend_report_poc(req)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)["error"], "Request body must contain valid JSON.")
+
+    def test_missing_indicator_data_logs_specific_rejection(self):
+        req = RequestFactory().get("/api/v1/boundaries/trend-report/?indicator=ndvi")
+
+        mock_qs = MagicMock()
+        mock_qs.filter.return_value = mock_qs
+        mock_qs.order_by.return_value.values.return_value = []
+
+        with patch("apps.geography.views.WardIndicator.objects.filter", return_value=mock_qs), \
+             self.assertLogs("apps.geography.views", level="WARNING") as logs:
+            response = trend_report_poc(req)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("No data found for indicator='ndvi'", logs.output[0])
+
     def test_report_generation_errors_log_stage_and_traceback(self):
         req = RequestFactory().get(
             "/api/v1/boundaries/trend-report/?indicator=ndvi&months=5"

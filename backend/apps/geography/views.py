@@ -765,15 +765,22 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
 
 
 def trend_report_poc(request):
-    if request.method == "POST" and request.body:
-        try:
-            payload = json.loads(request.body.decode("utf-8") or "{}")
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            payload = {}
-        if isinstance(payload, dict):
+    if request.method == "POST":
+        if request.body:
+            try:
+                payload = json.loads(request.body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                logger.warning("Trend report rejected an invalid JSON request body")
+                return JsonResponse({"error": "Request body must contain valid JSON."}, status=400)
+            if not isinstance(payload, dict):
+                logger.warning("Trend report rejected a non-object JSON request body")
+                return JsonResponse({"error": "Request body must be a JSON object."}, status=400)
             params = payload
+        elif request.GET:
+            params = request.GET
         else:
-            params = {}
+            logger.warning("Trend report rejected a POST without a request body")
+            return JsonResponse({"error": "POST requests require a JSON body."}, status=400)
     else:
         params = request.GET
 
@@ -792,6 +799,7 @@ def trend_report_poc(request):
         if start_date and end_date and start_date > end_date:
             raise ValueError("start_date must be on or before end_date")
     except (ValueError, TypeError) as exc:
+        logger.warning("Trend report request validation failed (reason=%r)", str(exc))
         return JsonResponse({"error": str(exc)}, status=400)
 
     try:
@@ -824,6 +832,12 @@ def trend_report_poc(request):
                 raise ValueError(f"No data found for indicator={indicator_key!r} and ward_code={ward_code!r}.")
             series = _build_monthly_series(records)
     except ValueError as exc:
+        logger.warning(
+            "Trend report data lookup rejected (indicator=%r, ward=%r, reason=%r)",
+            indicator_key,
+            ward_code,
+            str(exc),
+        )
         return JsonResponse({"error": str(exc), "indicator": indicator_key, "ward_code": ward_code}, status=400)
     except Exception as exc:  # pragma: no cover - environment dependent
         logger.exception(
