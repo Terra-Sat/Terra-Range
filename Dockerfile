@@ -19,4 +19,4 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python backend/manage.py collectstatic --noinput && exec gunicorn config.wsgi:application --chdir backend --bind 0.0.0.0:${PORT:-8000} --workers 1 --access-logfile - --error-logfile -"]
+CMD ["sh", "-c", "python backend/manage.py collectstatic --noinput && exec gunicorn config.wsgi:application --chdir backend --bind 0.0.0.0:${PORT:-8000} --workers 1 --timeout 300 --access-logfile - --error-logfile -"]
