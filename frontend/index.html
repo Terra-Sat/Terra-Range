@@ -149,6 +149,64 @@
       #checks { margin: 0; padding: 0; list-style: none; font-size: 13px; }
       #checks li::before { content: "OK  "; color: var(--ok); font-weight: 700; }
       #checks li.bad::before { content: "CHECK  "; color: var(--bad); }
+      #mapIndicatorList {
+        max-height: 190px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px;
+        margin: 6px 0;
+      }
+      .map-indicator-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 3px 1px;
+        font-size: 12px;
+      }
+      .map-indicator-row input[type="checkbox"] { width: auto; margin: 0; }
+      .map-weight-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 74px;
+        align-items: center;
+        gap: 8px;
+        margin: 4px 0;
+        font-size: 12px;
+      }
+      .map-weight-row input { width: 100%; }
+      #mapCompositionLegend {
+        font-size: 12px;
+        color: var(--muted);
+        margin: 6px 0;
+      }
+      .map-legend-ramp {
+        height: 9px;
+        border-radius: 5px;
+        margin: 4px 0;
+      }
+      #mapExportButtons {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 8px;
+      }
+      #mapExportButtons button {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px;
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #mapExportButtons button:disabled { opacity: 0.55; cursor: wait; }
+      #mapToolsStatus {
+        min-height: 1.4em;
+        margin: 6px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
       main {
         position: relative;
         min-height: 0;
@@ -940,6 +998,42 @@
       </section>
       <section id="indSec"></section>
 
+      <section id="mapToolsSec">
+        <h2>Map composition &amp; downloads</h2>
+        <label for="mapMode">Map display</label>
+        <select id="mapMode">
+          <option value="single">Single indicator</option>
+          <option value="composite">Composite index</option>
+          <option value="overlay">Compare indicator layers</option>
+        </select>
+        <div id="mapCompositionControls" hidden>
+          <label>Indicators</label>
+          <div id="mapIndicatorList"></div>
+          <div id="mapWeightWrap" hidden>
+            <label for="mapWeightMode">Composite weights</label>
+            <select id="mapWeightMode">
+              <option value="equal">Equal weights</option>
+              <option value="custom">Custom weights</option>
+            </select>
+            <div id="mapWeightInputs"></div>
+          </div>
+          <div id="mapCompositionLegend"></div>
+          <p class="range-caveat">
+            Each indicator is min-max normalized across the visible map units for the selected month. Available
+            indicators are combined per unit; missing values are excluded and weights renormalized. This neutral
+            index is not a risk score and should not be compared across months.
+          </p>
+        </div>
+        <div id="mapExportButtons" role="group" aria-label="Download map">
+          <button type="button" data-map-export="png">PNG image</button>
+          <button type="button" data-map-export="svg">SVG map</button>
+          <button type="button" data-map-export="geojson">GeoJSON</button>
+          <button type="button" data-map-export="csv">CSV data</button>
+          <button type="button" data-map-export="geotiff">GeoTIFF</button>
+        </div>
+        <p id="mapToolsStatus" role="status" aria-live="polite">Map downloads use the current boundary level, focus and period.</p>
+      </section>
+
       <section id="rangelandSec">
         <h2>Rangeland condition</h2>
         <div class="range-actions" role="group" aria-label="Rangeland map indicator">
@@ -1177,6 +1271,13 @@
         basemap: CFG.basemap,
         tileErrors: 0,
         dataSource: CFG.source,
+        mapMode: "single",
+        mapIndicators: ["vci3"],
+        mapWeights: {},
+        mapWeightMode: "equal",
+        overlayLayerIds: [],
+        currentMapData: null,
+        mapModeRequest: 0,
       };
       const $ = (id) => document.getElementById(id);
       const root = document.documentElement;
@@ -1964,6 +2065,7 @@
             container: "map",
             center: [38, 2.9],
             zoom: 6,
+            preserveDrawingBuffer: true,
             attributionControl: { compact: true },
             style: buildStyle(),
           });
@@ -2031,7 +2133,7 @@
               return;
             }
             const lid = S.level,
-              hit = map.queryRenderedFeatures(e.point, { layers: [lid + "-fill"] })[0];
+              hit = map.queryRenderedFeatures(e.point, { layers: boundaryHitLayers() })[0];
             setHover(hit ? hit.id : null);
             map.getCanvas().style.cursor = hit ? "pointer" : "";
             if (hit && S.feats[lid][hit.id]) popup.setLngLat(e.lngLat).setText(S.feats[lid][hit.id].n.name).addTo(map);
@@ -2040,7 +2142,7 @@
           map.on("mouseout", () => popup.remove());
           map.on("click", (e) => {
             if (waterHit(e.point)) return;
-            const hit = map.queryRenderedFeatures(e.point, { layers: [S.level + "-fill"] })[0];
+            const hit = map.queryRenderedFeatures(e.point, { layers: boundaryHitLayers() })[0];
             if (hit) select(S.level, hit.id);
           });
           mapReady = true;
@@ -2531,8 +2633,8 @@
           }
         return s[s.length - 1][1];
       }
-      const mapExpr = (id) => {
-        const v = ["coalesce", ["feature-state", "val"], -9999];
+      const mapExpr = (id, stateKey = "val") => {
+        const v = ["coalesce", ["feature-state", stateKey], -9999];
         return ["case", ["<", v, -9000], NODATA, ["interpolate", ["linear"], v, ...IND[id].stops.flat()]];
       };
       const conflictColorAt = (score) => {
@@ -2796,18 +2898,217 @@
         ]);
       }
 
+      const COMPOSITE_STOPS = [
+        [0, "#440154"],
+        [25, "#3b528b"],
+        [50, "#21918c"],
+        [75, "#5ec962"],
+        [100, "#fde725"],
+      ];
+      const compositeExpr = () => {
+        const v = ["coalesce", ["feature-state", "val"], -9999];
+        return ["case", ["<", v, -9000], NODATA, ["interpolate", ["linear"], v, ...COMPOSITE_STOPS.flat()]];
+      };
+      const selectedMapIndicators = () =>
+        [...new Set(S.mapIndicators)].filter((id) => Object.prototype.hasOwnProperty.call(IND, id));
+      function currentMapWeight(id) {
+        if (S.mapWeightMode !== "custom") return 1;
+        const input = $(`map-weight-${id}`);
+        const weight = input ? Number(input.value) : NaN;
+        return Number.isFinite(weight) && weight >= 0 && weight <= 1000 ? weight : NaN;
+      }
+      function clearOverlayMapLayers() {
+        if (mapReady) {
+          S.overlayLayerIds.forEach((id) => {
+            if (map.getLayer(id)) map.removeLayer(id);
+          });
+        }
+        S.overlayLayerIds = [];
+      }
+      function boundaryHitLayers() {
+        return S.mapMode === "overlay" && S.overlayLayerIds.length
+          ? S.overlayLayerIds
+          : [S.level + "-fill"];
+      }
+      function mapDataForCurrentView() {
+        const activePeriod = cur()?.periods[X.p] || null;
+        const month = activePeriod ? activePeriod.slice(0, 7) : null;
+        const features = visible(S.level);
+        const conflict = S.mapMode === "single" && S.conflictLayerVisible && S.level === "wards";
+        const ids = S.mapMode === "single" ? (X.ind ? [X.ind] : []) : selectedMapIndicators();
+        const valuesByIndicator = {};
+        const unavailable = [];
+
+        if (conflict) {
+          valuesByIndicator.conflict_risk = new Map(
+            features.map((feature) => [feature.n.code, { v: getWardConflictRisk(feature.n.code)?.score ?? null }]),
+          );
+        } else {
+          ids.forEach((id) => {
+            const data = X.data[id];
+            const periodIndex = month && data
+              ? data.periods.findIndex((period) => period.slice(0, 7) === month)
+              : -1;
+            if (periodIndex < 0) {
+              valuesByIndicator[id] = new Map();
+              unavailable.push(id);
+            } else {
+              valuesByIndicator[id] = valsAt(S.level, periodIndex, data);
+            }
+          });
+        }
+
+        const rows = new Map(features.map((feature) => {
+          const values = {};
+          Object.keys(valuesByIndicator).forEach((id) => {
+            values[id] = valuesByIndicator[id].get(feature.n.code)?.v ?? null;
+          });
+          return [feature.n.code, { values, composite: null }];
+        }));
+
+        let weightError = false;
+        if (S.mapMode === "composite") {
+          const weights = {};
+          ids.forEach((id) => {
+            weights[id] = currentMapWeight(id);
+            if (!Number.isFinite(weights[id])) weightError = true;
+          });
+          if (!ids.some((id) => weights[id] > 0)) weightError = true;
+          const ranges = {};
+          ids.forEach((id) => {
+            const valid = features
+              .map((feature) => valuesByIndicator[id]?.get(feature.n.code)?.v)
+              .filter((value) => Number.isFinite(value));
+            ranges[id] = valid.length
+              ? { min: Math.min(...valid), max: Math.max(...valid) }
+              : null;
+          });
+          if (!weightError) {
+            features.forEach((feature) => {
+              let weighted = 0;
+              let totalWeight = 0;
+              ids.forEach((id) => {
+                const value = valuesByIndicator[id]?.get(feature.n.code)?.v;
+                const range = ranges[id];
+                if (!Number.isFinite(value) || !range || weights[id] === 0) return;
+                const normalized = range.max === range.min
+                  ? 50
+                  : ((value - range.min) / (range.max - range.min)) * 100;
+                weighted += normalized * weights[id];
+                totalWeight += weights[id];
+              });
+              rows.get(feature.n.code).composite = totalWeight ? weighted / totalWeight : null;
+            });
+          }
+        }
+
+        return { activePeriod, month, ids, rows, valuesByIndicator, unavailable, conflict, weightError };
+      }
+      function renderMapCompositionLegend(data) {
+        const legend = $("mapCompositionLegend");
+        if (!legend) return;
+        if (S.mapMode === "composite") {
+          const stops = COMPOSITE_STOPS;
+          const gradient = stops.map(([value, color]) => `${color} ${value}%`).join(", ");
+          legend.innerHTML =
+            `<b>Relative composite · 0–100</b><div class="map-legend-ramp" style="background:linear-gradient(90deg,${gradient})"></div>` +
+            `<div>Lower relative value <span style="float:right">Higher relative value</span></div>`;
+          return;
+        }
+        if (S.mapMode === "overlay") {
+          legend.innerHTML = data.ids.map((id) => {
+            const stops = IND[id].stops;
+            const min = stops[0][0], max = stops[stops.length - 1][0];
+            const gradient = stops.map(([value, color]) => `${color} ${((value - min) / (max - min)) * 100}%`).join(", ");
+            return `<div><b>${esc(IND[id].label)}</b><div class="map-legend-ramp" style="background:linear-gradient(90deg,${gradient})"></div></div>`;
+          }).join("");
+          return;
+        }
+        legend.textContent = "";
+      }
+
       /* ---------- indicator map paint ---------- */
       function paintIndicator() {
-        if (!mapReady) return;
+        if (!mapReady || !dataReady) return;
+        const data = mapDataForCurrentView();
+        const wantedOverlayIds = S.mapMode === "overlay"
+          ? data.ids.map((id) => `overlay-${S.level}-${id}`)
+          : [];
+        if (wantedOverlayIds.join("|") !== S.overlayLayerIds.join("|")) clearOverlayMapLayers();
+        S.currentMapData = data;
+        renderMapCompositionLegend(data);
+        if (S.mapMode !== "single") {
+          if (S.conflictLayerVisible) {
+            S.conflictLayerVisible = false;
+            if ($("conflictToggle")) $("conflictToggle").checked = false;
+          }
+          $("conflictToggle").disabled = true;
+          LV.forEach((layer) => {
+            map.setPaintProperty(layer.id + "-fill", "fill-color", layer.color);
+            map.setPaintProperty(layer.id + "-fill", "fill-opacity", 0);
+          });
+          if (S.mapMode === "composite") {
+            const layerId = S.level + "-fill";
+            if (data.ids.length >= 2 && !data.weightError) {
+              data.rows.forEach((row, code) => {
+                const feature = S.feats[S.level].find((item) => item.n.code === code);
+                if (feature) map.setFeatureState({ source: S.level, id: feature.id }, { val: row.composite ?? -9999 });
+              });
+              map.setPaintProperty(layerId, "fill-color", compositeExpr());
+              map.setPaintProperty(layerId, "fill-opacity", [
+                "case",
+                ["boolean", ["feature-state", "sel"], false], 0.9,
+                ["boolean", ["feature-state", "hover"], false], 0.85,
+                ["boolean", ["feature-state", "dim"], false], 0.15,
+                0.75,
+              ]);
+            }
+          } else {
+            const opacity = data.ids.length > 1 ? 0.36 : 0.68;
+            data.ids.forEach((id) => {
+              const stateKey = `overlay_${id}`;
+              S.feats[S.level].forEach((feature) => {
+                const value = data.valuesByIndicator[id]?.get(feature.n.code)?.v;
+                map.setFeatureState(
+                  { source: S.level, id: feature.id },
+                  { [stateKey]: Number.isFinite(value) ? value : -9999 },
+                );
+              });
+              const overlayId = `overlay-${S.level}-${id}`;
+              if (!map.getLayer(overlayId)) {
+                map.addLayer({
+                  id: overlayId,
+                  type: "fill",
+                  source: S.level,
+                  paint: { "fill-color": mapExpr(id, stateKey), "fill-opacity": 0 },
+                }, S.level + "-line");
+                S.overlayLayerIds.push(overlayId);
+              }
+              map.setPaintProperty(overlayId, "fill-opacity", [
+                "case",
+                ["<", ["coalesce", ["feature-state", stateKey], -9999], -9000], 0.2,
+                ["boolean", ["feature-state", "dim"], false], 0.08,
+                opacity,
+              ]);
+            });
+          }
+          updateMapToolsStatus(data);
+          return;
+        }
+        $("conflictToggle").disabled = false;
         const on = X.ind && cur();
         if (S.conflictLayerVisible && S.level === "wards") {
           paintConflictLayer();
+          updateMapToolsStatus(data);
           return;
         }
         LV.forEach((l) =>
           map.setPaintProperty(l.id + "-fill", "fill-color", on && l.id === S.level ? mapExpr(X.ind) : l.color),
         );
-        if (!on) return;
+        if (!on) {
+          updateMapToolsStatus(data);
+          return;
+        }
         map.setPaintProperty(S.level + "-fill", "fill-opacity", [
           "case",
           ["boolean", ["feature-state", "sel"], false], 0.9,
@@ -2820,6 +3121,254 @@
           const o = v.get(f.n.code);
           map.setFeatureState({ source: S.level, id: f.id }, { val: o && o.v != null ? o.v : -9999 });
         });
+        updateMapToolsStatus(data);
+      }
+
+      function mapExportPayload() {
+        if (!dataReady) throw new Error("Map data has not finished loading.");
+        const data = mapDataForCurrentView();
+        if (S.mapMode === "composite" && (data.ids.length < 2 || data.weightError)) {
+          throw new Error("Select at least two indicators and valid weights from 0 to 1000 before exporting the composite.");
+        }
+        if (S.mapMode === "overlay" && !data.ids.length) {
+          throw new Error("Select at least one indicator layer before exporting.");
+        }
+        if (data.ids.length > 8) {
+          throw new Error("Select no more than eight indicators for an export.");
+        }
+
+        const bands = [];
+        if (data.conflict) {
+          bands.push({ key: "v0", label: "Ward conflict score" });
+        } else if (S.mapMode === "composite") {
+          bands.push({ key: "v0", label: "Relative composite index (0-100)" });
+        } else if (S.mapMode === "overlay") {
+          data.ids.forEach((id, index) => bands.push({ key: `v${index}`, label: IND[id].label }));
+        } else {
+          bands.push({ key: "v0", label: X.ind ? IND[X.ind].label : "Boundary map" });
+        }
+
+        const features = visible(S.level).map((feature) => {
+          const row = data.rows.get(feature.n.code) || { values: {}, composite: null };
+          const properties = {
+            ...(feature.properties || {}),
+            code: feature.n.code,
+            name: feature.n.name,
+            boundary_level: S.level,
+            period: data.activePeriod || "",
+            map_mode: data.conflict ? "conflict" : S.mapMode,
+          };
+          if (data.conflict) {
+            properties.conflict_risk = row.values.conflict_risk;
+            properties.v0 = row.values.conflict_risk;
+            properties.value = row.values.conflict_risk;
+          } else if (S.mapMode === "composite") {
+            data.ids.forEach((id) => { properties[id] = row.values[id]; });
+            properties.composite_score = row.composite;
+            properties.v0 = row.composite;
+            properties.value = row.composite;
+          } else if (S.mapMode === "overlay") {
+            data.ids.forEach((id, index) => {
+              properties[id] = row.values[id];
+              properties[`v${index}`] = row.values[id];
+            });
+            properties.value = row.values[data.ids[0]];
+          } else if (X.ind) {
+            properties[X.ind] = row.values[X.ind];
+            properties.v0 = row.values[X.ind];
+            properties.value = row.values[X.ind];
+          } else {
+            properties.v0 = null;
+            properties.value = null;
+          }
+          return { type: "Feature", geometry: feature.geometry, properties };
+        });
+        const weights = {};
+        if (S.mapMode === "composite") {
+          data.ids.forEach((id) => { weights[id] = currentMapWeight(id); });
+        }
+        return {
+          data,
+          bands,
+          collection: {
+            type: "FeatureCollection",
+            metadata: {
+              boundary_level: S.level,
+              period: data.activePeriod,
+              map_mode: data.conflict ? "conflict" : S.mapMode,
+              selected_indicators: data.ids,
+              weights,
+              composite_normalization: S.mapMode === "composite"
+                ? "Per-indicator min-max across visible map units in this month; available indicators are combined per unit and missing values are excluded with weights renormalized."
+                : null,
+              interpretation: S.mapMode === "composite"
+                ? "Relative normalized index only; not a risk score and not comparable across months."
+                : null,
+            },
+            features,
+          },
+        };
+      }
+
+      function csvCell(value) {
+        const text = value == null ? "" : String(value);
+        return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      }
+      function mapCsv(payload) {
+        const ids = payload.data.conflict ? ["conflict_risk"] : payload.data.ids;
+        const fields = ["code", "name", "boundary_level", "period", ...ids];
+        if (S.mapMode === "composite") fields.push("composite_score");
+        const lines = [fields.map(csvCell).join(",")];
+        payload.collection.features.forEach((feature) => {
+          lines.push(fields.map((field) => csvCell(feature.properties[field])).join(","));
+        });
+        return new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+      }
+      function svgPathForGeometry(geometry) {
+        if (!geometry || !map) return "";
+        const polygons = geometry.type === "Polygon"
+          ? [geometry.coordinates]
+          : geometry.type === "MultiPolygon"
+            ? geometry.coordinates
+            : [];
+        return polygons.flatMap((polygon) => polygon.map((ring) => {
+          const points = ring.map((coordinate) => map.project(coordinate))
+            .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+          if (points.length < 3) return "";
+          return `M${points.map((point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`).join("L")}Z`;
+        })).join("");
+      }
+      function svgMapBlob(payload) {
+        const width = Math.max(1, map.getContainer().clientWidth);
+        const mapHeight = Math.max(1, map.getContainer().clientHeight);
+        const header = 46, footer = 36, height = mapHeight + header + footer;
+        const title = payload.data.conflict
+          ? "Ward conflict score"
+          : S.mapMode === "composite"
+            ? "Relative composite index"
+            : S.mapMode === "overlay"
+              ? "Indicator layer comparison"
+              : X.ind ? IND[X.ind].label : "Administrative boundaries";
+        const subtitle = `${S.level} · ${payload.data.activePeriod || "period unavailable"}`;
+        const features = payload.collection.features;
+        let paths = "";
+        features.forEach((feature) => {
+          const path = svgPathForGeometry(feature.geometry);
+          if (!path) return;
+          if (S.mapMode === "overlay" && !payload.data.conflict) {
+            payload.data.ids.forEach((id) => {
+              const value = feature.properties[id];
+              if (!Number.isFinite(value)) return;
+              paths += `<path d="${path}" fill="${colorAt(id, value)}" fill-opacity="0.36" fill-rule="evenodd" stroke="#334155" stroke-width="0.8"/>`;
+            });
+          } else {
+            const value = S.mapMode === "composite"
+              ? feature.properties.composite_score
+              : payload.data.conflict
+                ? feature.properties.conflict_risk
+                : feature.properties.value;
+            const color = payload.data.conflict
+              ? conflictColorAt(value)
+              : S.mapMode === "composite"
+                ? colorFromStops(COMPOSITE_STOPS, value)
+                : X.ind ? colorAt(X.ind, value) : "#64748b";
+            paths += `<path d="${path}" fill="${color}" fill-rule="evenodd" stroke="#334155" stroke-width="0.8"/>`;
+          }
+        });
+        const overlayLabels = S.mapMode === "overlay" && !payload.data.conflict
+          ? payload.data.ids.map((id) => IND[id].label).join(" · ")
+          : S.mapMode === "composite"
+            ? "Relative 0-100 · not a risk score · not comparable across months"
+            : payload.data.conflict
+              ? "Conflict indicator score · see dashboard methodology"
+              : (X.ind ? IND[X.ind].note : "Administrative boundary map");
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="map-title map-desc">
+          <title id="map-title">${esc(title)}</title><desc id="map-desc">${esc(subtitle)}. ${esc(overlayLabels)}</desc>
+          <rect width="100%" height="100%" fill="${isDark() ? "#111517" : "#f4f5f2"}"/>
+          <text x="14" y="21" fill="${isDark() ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="16" font-weight="700">${esc(title)}</text>
+          <text x="14" y="38" fill="${isDark() ? "#a3adb0" : "#52606d"}" font-family="sans-serif" font-size="11">${esc(subtitle)}</text>
+          <g transform="translate(0 ${header})"><rect width="${width}" height="${mapHeight}" fill="${isDark() ? "#1a2022" : "#e9eee9"}"/>${paths}</g>
+          <text x="14" y="${height - 12}" fill="${isDark() ? "#a3adb0" : "#52606d"}" font-family="sans-serif" font-size="11">${esc(overlayLabels)}</text>
+        </svg>`;
+        return new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+      }
+      function colorFromStops(stops, value) {
+        if (!Number.isFinite(value)) return NODATA;
+        if (value <= stops[0][0]) return stops[0][1];
+        for (let index = 1; index < stops.length; index++) {
+          if (value <= stops[index][0]) {
+            const [low, high] = [stops[index - 1], stops[index]];
+            const fraction = (value - low[0]) / (high[0] - low[0]);
+            const a = hexRGB(low[1]), b = hexRGB(high[1]);
+            return `rgb(${a.map((channel, i) => Math.round(channel + (b[i] - channel) * fraction)).join(",")})`;
+          }
+        }
+        return stops[stops.length - 1][1];
+      }
+      function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      function exportFilename(format, data) {
+        const period = data.activePeriod || "all-periods";
+        return `terra-range-${S.level}-${period}-${data.conflict ? "conflict" : S.mapMode}.${format}`;
+      }
+      async function exportMap(format, clickedButton) {
+        const buttons = [...$("mapExportButtons").querySelectorAll("button")];
+        buttons.forEach((button) => { button.disabled = true; });
+        try {
+          const payload = mapExportPayload();
+          $("mapToolsStatus").textContent = `Preparing ${format.toUpperCase()} download…`;
+          if (format === "png") {
+            const blob = await new Promise((resolve, reject) => {
+              map.getCanvas().toBlob((image) => image ? resolve(image) : reject(new Error("Browser could not encode the map canvas.")), "image/png");
+            });
+            downloadBlob(blob, exportFilename("png", payload.data));
+          } else if (format === "svg") {
+            downloadBlob(svgMapBlob(payload), exportFilename("svg", payload.data));
+          } else if (format === "geojson") {
+            downloadBlob(new Blob([JSON.stringify(payload.collection)], { type: "application/geo+json;charset=utf-8" }), exportFilename("geojson", payload.data));
+          } else if (format === "csv") {
+            downloadBlob(mapCsv(payload), exportFilename("csv", payload.data));
+          } else if (format === "geotiff") {
+            const token = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1];
+            const response = await fetch("/api/v1/boundaries/map-export/geotiff/", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {
+                "Content-Type": "application/json",
+                ...(token ? { "X-CSRFToken": decodeURIComponent(token) } : {}),
+              },
+              body: JSON.stringify({ features: payload.collection.features, bands: payload.bands, type: "FeatureCollection" }),
+            });
+            if (!response.ok) {
+              let detail = `GeoTIFF export returned ${response.status}`;
+              try {
+                const body = await response.json();
+                if (body.error) detail = body.error;
+              } catch (error) {
+                console.warn("Could not read GeoTIFF export error response:", error);
+              }
+              throw new Error(detail);
+            }
+            downloadBlob(await response.blob(), exportFilename("tif", payload.data));
+          } else {
+            throw new Error(`Unsupported map export format: ${format}`);
+          }
+          $("mapToolsStatus").textContent = `${format.toUpperCase()} map downloaded.`;
+        } catch (error) {
+          console.error("Map export failed:", error);
+          $("mapToolsStatus").textContent = `Map export failed: ${error.message}`;
+        } finally {
+          buttons.forEach((button) => { button.disabled = false; });
+          if (clickedButton) clickedButton.focus();
+        }
       }
 
       async function loadPopulation() {
@@ -2869,6 +3418,120 @@
         $("populationLegend").hidden = !S.populationVisible;
       }
 
+      function renderMapIndicatorChoices() {
+        const groups = {};
+        Object.entries(IND).forEach(([id, indicator]) => {
+          (groups[indicator.group] = groups[indicator.group] || []).push(
+            `<label class="map-indicator-row"><input type="checkbox" data-map-indicator="${esc(id)}" ${S.mapIndicators.includes(id) ? "checked" : ""}>${esc(indicator.label)}</label>`,
+          );
+        });
+        $("mapIndicatorList").innerHTML = Object.entries(groups)
+          .map(([group, choices]) => `<div><b>${esc(group)}</b>${choices.join("")}</div>`)
+          .join("");
+        $("mapWeightInputs").innerHTML = S.mapWeightMode === "custom"
+          ? selectedMapIndicators().map((id) => {
+              const weight = S.mapWeights[id] ?? 1;
+              return `<label class="map-weight-row"><span>${esc(IND[id].label)}</span><input type="number" min="0" max="1000" step="0.1" value="${esc(weight)}" data-map-weight="${esc(id)}" id="map-weight-${esc(id)}" aria-label="Weight for ${esc(IND[id].label)}"></label>`;
+            }).join("")
+          : "";
+        $("mapCompositionControls").hidden = S.mapMode === "single";
+        $("mapWeightWrap").hidden = S.mapMode !== "composite";
+        $("mapMode").value = S.mapMode;
+        $("mapWeightMode").value = S.mapWeightMode;
+
+        $("mapIndicatorList").querySelectorAll("[data-map-indicator]").forEach((input) => {
+          input.onchange = () => {
+            const selected = [...$("mapIndicatorList").querySelectorAll("[data-map-indicator]:checked")]
+              .map((item) => item.dataset.mapIndicator);
+            if (selected.length > 8) {
+              input.checked = false;
+              $("mapToolsStatus").textContent = "Select no more than eight indicators at once.";
+              return;
+            }
+            S.mapIndicators = selected;
+            renderMapIndicatorChoices();
+            void refreshMapComposition();
+          };
+        });
+        $("mapWeightInputs").querySelectorAll("[data-map-weight]").forEach((input) => {
+          input.oninput = () => {
+            S.mapWeights[input.dataset.mapWeight] = input.value;
+            if (mapReady) paintIndicator();
+          };
+        });
+      }
+
+      function updateMapToolsStatus(data = S.currentMapData) {
+        const status = $("mapToolsStatus");
+        if (!status) return;
+        if (!dataReady) {
+          status.textContent = "Map downloads are available after boundary data loads.";
+          return;
+        }
+        if (!data) {
+          status.textContent = "Map data is not ready yet.";
+          return;
+        }
+        if (S.mapMode === "single") {
+          status.textContent = data?.conflict
+            ? `Ward conflict layer · ${data.activePeriod || "period unavailable"}. Downloads contain the displayed conflict score.`
+            : `Current ${X.ind ? IND[X.ind].label : "boundary"} map · ${data?.activePeriod || "period unavailable"}.`;
+          return;
+        }
+        const minimum = S.mapMode === "composite" ? 2 : 1;
+        if (data.ids.length < minimum) {
+          status.textContent = S.mapMode === "composite"
+            ? "Select at least two indicators to calculate a composite."
+            : "Select one or more indicators to compare.";
+          return;
+        }
+        if (data.weightError) {
+          status.textContent = "Use weights from 0 to 1000 and give at least one selected indicator a weight above zero.";
+          return;
+        }
+        const missing = data.unavailable.map((id) => IND[id].label);
+        status.textContent = `${S.mapMode === "composite" ? "Relative composite" : "Indicator overlay"} · ${data.activePeriod || "period unavailable"}` +
+          (missing.length ? ` · no matching monthly data: ${missing.join(", ")}` : "");
+      }
+
+      async function refreshMapComposition() {
+        const requestId = ++S.mapModeRequest;
+        renderMapIndicatorChoices();
+        if (!dataReady) {
+          updateMapToolsStatus(null);
+          return;
+        }
+        if (S.mapMode === "single") {
+          if (mapReady) paintIndicator();
+          else updateMapToolsStatus();
+          return;
+        }
+        const ids = selectedMapIndicators();
+        const minimum = S.mapMode === "composite" ? 2 : 1;
+        if (ids.length < minimum) {
+          if (mapReady) paintIndicator();
+          else updateMapToolsStatus();
+          return;
+        }
+        if (S.conflictLayerVisible) {
+          S.conflictLayerVisible = false;
+          $("conflictToggle").checked = false;
+        }
+        $("conflictToggle").disabled = true;
+        $("mapToolsStatus").textContent = "Loading selected indicator data…";
+        try {
+          await Promise.all(ids.map((id) => loadInd(id)));
+        } catch (error) {
+          if (requestId !== S.mapModeRequest) return;
+          if (mapReady) paintIndicator();
+          $("mapToolsStatus").textContent = `Could not load comparison data: ${error.message}`;
+          return;
+        }
+        if (requestId !== S.mapModeRequest) return;
+        if (mapReady) paintIndicator();
+        else updateMapToolsStatus();
+      }
+
       /* ---------- indicator panels ---------- */
       function buildUI() {
         const groups = {};
@@ -2896,7 +3559,25 @@
     <div><div class="dh"><h2 id="rkH">Ranking</h2></div><div class="cv"><canvas id="rk"></canvas></div></div>
     <div><div class="dh"><h2>Heatmap: wards over time</h2><small id="hmI" style="color:var(--muted)"></small></div><div class="cv"><canvas id="hm"></canvas></div></div>`;
         if (hasChart()) Chart.defaults.font.family = '"Atkinson Hyperlegible",system-ui,sans-serif';
+        renderMapIndicatorChoices();
         $("indSel").onchange = (e) => setInd(e.target.value);
+        $("mapMode").onchange = (e) => {
+          S.mapMode = e.target.value;
+          renderMapIndicatorChoices();
+          void refreshMapComposition();
+        };
+        $("mapWeightMode").onchange = (e) => {
+          $("mapWeightInputs").querySelectorAll("[data-map-weight]").forEach((input) => {
+            S.mapWeights[input.dataset.mapWeight] = input.value;
+          });
+          S.mapWeightMode = e.target.value;
+          renderMapIndicatorChoices();
+          void refreshMapComposition();
+        };
+        $("mapExportButtons").onclick = (e) => {
+          const button = e.target.closest("[data-map-export]");
+          if (button) void exportMap(button.dataset.mapExport, button);
+        };
         $("rangeVciBtn").onclick = () => showRangelandIndicator("vci3");
         $("rangeRainBtn").onclick = () => showRangelandIndicator("rain_pon3");
         $("conflictToggle").onchange = (e) => {
@@ -2986,6 +3667,7 @@
         $("lgMax").textContent = b;
         $("lgTag").textContent = `Status: ${I.status}. Grey = no valid data. Class boundaries are illustrative.`;
         refresh();
+        if (S.mapMode !== "single") void refreshMapComposition();
       }
 
       function refresh() {

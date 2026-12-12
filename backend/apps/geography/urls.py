@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import indicator_views, pixel_views as v, stats_views, views, water_views
+from . import indicator_views, map_export_views, pixel_views as v, stats_views, views, water_views
 
 urlpatterns = [
     path("indicators/", indicator_views.indicators, name="indicators"),
@@ -11,6 +11,7 @@ urlpatterns = [
     path("trend-report-chat/", views.trend_report_chat, name="trend-report-chat"),
     path("water/points/", water_views.points, name="water-points"),
     path("water/summary/", water_views.summary, name="water-summary"),
+    path("map-export/geotiff/", map_export_views.geotiff_export, name="map-export-geotiff"),
     # Pixel raster layer routes must come BEFORE the <str:level>/ catch-all
     path("pixels/", v.pixel_layers, name="geo-pixel-layers"),
     path("pixels/<int:pk>/image.png", v.pixel_image, name="geo-pixel-image"),

@@ -1,5 +1,9 @@
 import json
+import shutil
+import subprocess
+import tempfile
 from io import StringIO
+from unittest import skipUnless
 from unittest.mock import MagicMock, patch
 
 from datetime import date
@@ -8,6 +12,7 @@ from django.core.management import call_command
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
 from . import indicator_views, water_views
+from .map_export_views import _parse_feature_collection, _raster_dimensions, geotiff_export
 from .models import WardIndicator
 from .services import (
     PastureTrendPoint,
@@ -66,6 +71,109 @@ class WaterPointViewTests(TestCase):
         call_command("import_water", "--help", stdout=out)
 
         self.assertIn("Import water points", out.getvalue())
+
+
+class MapExportTests(SimpleTestCase):
+    @skipUnless(
+        all(shutil.which(tool) for tool in ("gdal_create", "gdal_rasterize", "gdalinfo")),
+        "GDAL CLI tools are unavailable",
+    )
+    def test_geotiff_export_returns_a_real_multiband_georeferenced_tiff(self):
+        payload = {
+            "type": "FeatureCollection",
+            "bands": [
+                {"key": "v0", "label": "VCI"},
+                {"key": "v1", "label": "Rainfall"},
+            ],
+            "features": [{
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[36.0, 2.0], [36.1, 2.0], [36.1, 2.1], [36.0, 2.1], [36.0, 2.0]]],
+                },
+                "properties": {"v0": 42.0, "v1": 80.0},
+            }],
+        }
+        request = RequestFactory().post(
+            "/api/v1/boundaries/map-export/geotiff/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+        response = geotiff_export(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/tiff")
+        self.assertIn(response.content[:4], (b"II*\x00", b"MM\x00*"))
+        with tempfile.NamedTemporaryFile(suffix=".tif") as raster_file:
+            raster_file.write(response.content)
+            raster_file.flush()
+            info = subprocess.run(
+                ["gdalinfo", raster_file.name],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+        self.assertIn("Band 2", info)
+        self.assertIn("WGS 84", info)
+
+    def test_geotiff_request_is_validated_and_rasterized(self):
+        payload = {
+            "type": "FeatureCollection",
+            "bands": [{"key": "v0", "label": "Relative index"}],
+            "features": [{
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[36.0, 2.0], [36.1, 2.0], [36.1, 2.1], [36.0, 2.1], [36.0, 2.0]]],
+                },
+                "properties": {"v0": 42.0},
+            }],
+        }
+        request = RequestFactory().post(
+            "/api/v1/boundaries/map-export/geotiff/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+        def fake_run(command, **kwargs):
+            if command[0] == "/usr/bin/gdal_create":
+                from pathlib import Path
+
+                Path(command[-1]).write_bytes(b"test-geotiff")
+
+        with patch("apps.geography.map_export_views.shutil.which", side_effect=lambda name: f"/usr/bin/{name}"), \
+             patch("apps.geography.map_export_views.subprocess.run", side_effect=fake_run) as run:
+            response = geotiff_export(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/tiff")
+        self.assertEqual(response.content, b"test-geotiff")
+        rasterize_command = run.call_args_list[1].args[0]
+        self.assertIn("v0", rasterize_command)
+        self.assertIn("1", rasterize_command)
+
+    def test_geotiff_rejects_unsafe_band_fields(self):
+        payload = {
+            "type": "FeatureCollection",
+            "bands": [{"key": "value;drop_table", "label": "Bad field"}],
+            "features": [{
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[36.0, 2.0], [36.1, 2.0], [36.1, 2.1], [36.0, 2.1], [36.0, 2.0]]],
+                },
+                "properties": {},
+            }],
+        }
+
+        with self.assertRaisesMessage(ValueError, "Raster band keys must be unique values from v0 to v7."):
+            _parse_feature_collection(payload)
+
+    def test_geotiff_dimensions_respect_total_pixel_budget(self):
+        width, height = _raster_dimensions((36.0, 2.0, 36.5, 2.2), 8)
+
+        self.assertLessEqual(width * height * 8, 1_000_000)
 
 
 class ReportFactorAnalysisTests(TestCase):

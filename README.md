@@ -687,8 +687,11 @@ Base path: `/api/v1/`. Missing data is returned as explicit `null` plus a `data_
 | `GET /data-quality/` | Coverage and provenance |
 | `GET /health/` | Service and database health |
 | `GET /restricted/conflict-context/` | **Authenticated and authorised only** |
+| `POST /boundaries/map-export/geotiff/` | Rasterize the dashboard’s current boundary values as a georeferenced GeoTIFF |
 
 Common filters: `area_id`, `area_type`, `start_date`, `end_date`, `indicator`, `category`, `severity`, `verification_status`, `data_status`.
+
+The dashboard can download the current map as PNG or SVG, or its boundary values as GeoJSON, CSV, or GeoTIFF. Indicator overlays export one GeoTIFF band per selected indicator. The optional neutral composite min-max normalizes each selected indicator across the visible map units for the selected month, then combines available values with equal or user-defined weights. Missing indicators are excluded per unit and the remaining weights are renormalized. This relative index is not a risk score and is not comparable across months.
 
 ---
 
