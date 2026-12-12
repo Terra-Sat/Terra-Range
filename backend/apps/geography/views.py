@@ -324,6 +324,7 @@ def _report_factor_analysis(ward_code, start_date, end_date, selected_indicator,
         latest = monthly[-1]
         previous = monthly[-2] if len(monthly) > 1 else None
         change = round(latest["value"] - previous["value"], 4) if previous else None
+        sources = sorted({r["source"] for r in records if r.get("source")})
         observations.append({
             "id": slug, "factor": label, "value": latest["value"], "units": units,
             "period": latest["month"], "change": change,
@@ -331,7 +332,7 @@ def _report_factor_analysis(ward_code, start_date, end_date, selected_indicator,
             "direction": "worsening" if change is not None and ((change < 0 and adverse_direction == "low") or (change > 0 and adverse_direction == "high"))
                         else "improving" if change is not None and ((change > 0 and adverse_direction == "low") or (change < 0 and adverse_direction == "high"))
                         else "little_change" if change is not None else "insufficient_history",
-            "source": sorted({r["source"] for r in records if r.get("source")})[-1] if records else "unknown",
+            "source": sources[-1] if sources else "unknown",
             "observations": len(monthly), "status": "Observed" if slug in {"ndvi", "rain_mm", "era5_soil_water_l1", "era5_soil_water_l2", "era5_temp_2m", "pwr_precip", "lst_day_k"} else "Derived",
         })
 
@@ -754,8 +755,12 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
             choices = data.get("choices") or []
             if choices:
                 return choices[0]["message"]["content"].strip()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.exception(
+            "OpenRouter management report request failed (model=%s, error_type=%s)",
+            resolved_model,
+            type(exc).__name__,
+        )
     return "AI summary unavailable; the endpoint is running without a valid OpenRouter key or the call failed."
 
 
@@ -821,6 +826,12 @@ def trend_report_poc(request):
     except ValueError as exc:
         return JsonResponse({"error": str(exc), "indicator": indicator_key, "ward_code": ward_code}, status=400)
     except Exception as exc:  # pragma: no cover - environment dependent
+        logger.exception(
+            "Trend report data lookup failed (indicator=%s, ward=%s, error_type=%s)",
+            indicator_key,
+            ward_code,
+            type(exc).__name__,
+        )
         return JsonResponse({
             "error": "Database unavailable while building the trend report POC.",
             "detail": str(exc),
@@ -834,19 +845,31 @@ def trend_report_poc(request):
         }, status=404)
 
     try:
+        stage = "forecast"
         if len(series) > months:
             series = series[-months:]
 
         forecast = _seasonal_three_month_forecast(series)
+        stage = "chart"
         chart = _chart_payload(series, forecast)
+        stage = "factor_analysis"
         analysis = _report_factor_analysis(ward_code, start_date, end_date, indicator_key, series)
         try:
+            stage = "map"
             map_svg = _report_map_svg(indicator_key, ward_code, end_date)
-        except Exception:
-            logger.exception("Report map generation failed (indicator=%s, ward=%s)", indicator_key, ward_code)
+        except Exception as exc:
+            logger.exception(
+                "Report map generation failed (indicator=%s, ward=%s, error_type=%s)",
+                indicator_key,
+                ward_code,
+                type(exc).__name__,
+            )
             map_svg = ""
+        stage = "heatmap"
         heatmap_svg = _report_heatmap_svg(analysis)
+        stage = "model_selection"
         model_used = _resolve_openrouter_model(model_name)
+        stage = "management_report"
         report = _generate_trend_report(
             indicator,
             ward_code,
@@ -859,9 +882,11 @@ def trend_report_poc(request):
             user_prompt,
         )
 
+        stage = "same_month_history"
         latest_month = series[-1]["month"] if series else None
         same_month_history = _same_month_history(series, latest_month) if latest_month else []
 
+        stage = "response_serialization"
         return JsonResponse({
         "indicator": indicator_key,
         "ward_code": ward_code,
@@ -886,8 +911,14 @@ def trend_report_poc(request):
         "community_conflict_outlook": None,
         "management_report": report,
         })
-    except Exception:
-        logger.exception("Report generation failed (indicator=%s, ward=%s)", indicator_key, ward_code)
+    except Exception as exc:
+        logger.exception(
+            "Report generation failed (stage=%s, indicator=%s, ward=%s, error_type=%s)",
+            stage,
+            indicator_key,
+            ward_code,
+            type(exc).__name__,
+        )
         return JsonResponse({"error": "Report generation failed. See application logs for the underlying error."}, status=500)
 
 

@@ -77,6 +77,24 @@ STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR.parent / "frontend"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "standard"},
+    },
+    "loggers": {
+        "apps.geography.views": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}
+
 # --- Messaging (SMS) ---
 MESSAGING_SMS_PROVIDER = env("MESSAGING_SMS_PROVIDER", default="fake")  # "fake" or "africastalking"
 MESSAGING_CONSENT_POLICY_VERSION = env("MESSAGING_CONSENT_POLICY_VERSION", default="v1")

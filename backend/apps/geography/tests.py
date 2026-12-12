@@ -15,7 +15,7 @@ from .services import (
     format_ward_pasture_summary,
     get_ward_pasture_summary,
 )
-from .views import trend_report_poc
+from .views import _report_factor_analysis, trend_report_poc
 
 
 class AggregationRegressionTests(SimpleTestCase):
@@ -63,7 +63,56 @@ class WaterPointViewTests(TestCase):
         self.assertIn("Import water points", out.getvalue())
 
 
-class TrendReportContractTests(SimpleTestCase):
+class ReportFactorAnalysisTests(SimpleTestCase):
+    def test_missing_source_is_reported_as_unknown(self):
+        indicators = MagicMock()
+        indicators.order_by.return_value.values.return_value = [
+            {"period_start": date(2023, 1, 1), "value": 10.0, "source": None},
+        ]
+        stats = MagicMock()
+        stats.values.return_value = []
+        water_points = MagicMock()
+        water_points.count.return_value = 0
+        outlook = MagicMock()
+        outlook.order_by.return_value.values.return_value = []
+        climate = MagicMock()
+        climate.first.return_value = None
+
+        with patch("apps.geography.views.REPORT_FACTORS", {"ndvi": ("NDVI", "index", "low")}), \
+             patch("apps.geography.views.WardIndicator.objects.filter", return_value=indicators), \
+             patch("apps.geography.views.WardStat.objects.exclude", return_value=stats), \
+             patch("apps.geography.views.WaterPoint.objects.all", return_value=water_points), \
+             patch("apps.geography.views.SeasonalOutlook.objects.all", return_value=outlook), \
+             patch("apps.geography.views.ClimateIndex.objects.filter", return_value=climate):
+            analysis = _report_factor_analysis(None, None, None, "ndvi", [])
+
+        self.assertEqual(analysis["factors"][0]["source"], "unknown")
+
+
+class TrendReportContractTests(TestCase):
+    def test_report_generation_errors_log_stage_and_traceback(self):
+        req = RequestFactory().get(
+            "/api/v1/boundaries/trend-report/?indicator=ndvi&months=5"
+        )
+
+        mock_qs = MagicMock()
+        mock_qs.filter.return_value = mock_qs
+        mock_qs.order_by.return_value.values.return_value = [
+            {"period_start": date(2023, 1, 1), "value": 10.0},
+            {"period_start": date(2023, 2, 1), "value": 12.0},
+            {"period_start": date(2023, 3, 1), "value": 14.0},
+        ]
+
+        with patch("apps.geography.views.WardIndicator.objects.filter", return_value=mock_qs), \
+             patch("apps.geography.views._seasonal_three_month_forecast", side_effect=ValueError("forecast failed")), \
+             self.assertLogs("apps.geography.views", level="ERROR") as logs:
+            response = trend_report_poc(req)
+
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("stage=forecast", logs.output[0])
+        self.assertIn("ValueError", logs.output[0])
+        self.assertIsNotNone(logs.records[0].exc_info)
+
     def test_trend_report_accepts_model_selector_and_prompt(self):
         req = RequestFactory().get(
             "/api/v1/boundaries/trend-report/?indicator=ndvi&ward_code=demo-ward&start_date=2023-01-01&end_date=2023-05-31&months=5&model=openai/gpt-4o-mini&prompt=Summarise%20the%20trend%20and%20forecast"
