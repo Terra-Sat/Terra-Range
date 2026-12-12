@@ -1374,7 +1374,7 @@
             context.fillStyle = "#ffffff";
             context.fillRect(0, 0, canvas.width, canvas.height);
             context.drawImage(image, 0, 0, canvas.width, canvas.height);
-            try { resolve(canvas.toDataURL("image/png")); } catch (error) { reject(error); }
+            try { resolve({ dataUrl: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height }); } catch (error) { reject(error); }
           };
           image.onerror = () => reject(new Error("Could not render a report graphic."));
           image.src = source;
@@ -1410,10 +1410,10 @@
               prompt,
             }),
           });
+          const body = await response.json().catch(() => ({}));
           if (!response.ok) {
-            throw new Error(`Report generation failed (${response.status})`);
+            throw new Error(body.error || body.detail || `Report generation failed (${response.status})`);
           }
-          const body = await response.json();
           const chart = body.chart || {};
           const report = body.management_report || "No report returned.";
           const mapData = body.map || {};
@@ -1509,6 +1509,9 @@
             .replace(/\r/g, "")
             .replace(/^#+\s*/gm, "")
             .replace(/^[\-*]\s+/gm, "• ")
+            .replace(/\*\*(.*?)\*\*/g, "$1")
+            .replace(/\*(.*?)\*/g, "$1")
+            .replace(/\[(.*?)\]\(https?:\/\/[^\s)]+\)/g, "$1")
             .replace(/\n{3,}/g, "\n\n")
             .trim();
 
@@ -1577,8 +1580,8 @@
 
           if (summaryValues.length) {
             addSectionHeader("Key metrics", 12);
-            const colWidth = (pageWidth - (margin * 2)) / Math.min(3, summaryValues.length || 1);
-            summaryValues.slice(0, 3).forEach((item, idx) => {
+            const colWidth = (pageWidth - (margin * 2)) / summaryValues.length;
+            summaryValues.forEach((item, idx) => {
               const x = margin + idx * colWidth + 2;
               const w = colWidth - 4;
               pdf.setFillColor(248, 250, 252);
@@ -1604,24 +1607,34 @@
             { id: "reportMapImage", title: "Indicator map", note: $("reportMapNote").textContent },
             { id: "reportHeatmapImage", title: "Factor comparison heatmap", note: $("reportHeatmapNote").textContent },
           ];
+          const omittedVisuals = [];
           for (const visual of visuals) {
             const img = $(visual.id);
-            if (!img || img.hidden || !img.src) continue;
+            if (!img) continue;
+            if (img.hidden || !img.src) {
+              if (visual.note) {
+                addSectionHeader(visual.title, 12);
+                addParagraphs(`Graphic unavailable. ${visual.note}`, 8, 3.5);
+              }
+              continue;
+            }
             try {
-              const png = await imageAsPngDataUrl(img.src);
+              const rendered = await imageAsPngDataUrl(img.src);
               const maxWidth = pageWidth - margin * 2;
-              const naturalWidth = img.naturalWidth || 1000;
-              const naturalHeight = img.naturalHeight || 600;
+              const naturalWidth = rendered.width;
+              const naturalHeight = rendered.height;
               const scale = Math.min(maxWidth / naturalWidth, 94 / naturalHeight);
               const width = naturalWidth * scale;
               const height = naturalHeight * scale;
+              if (y + 12 + height > pageHeight - 16) { pdf.addPage(); y = margin; }
               addSectionHeader(visual.title, 12);
-              if (y + height > pageHeight - 20) { pdf.addPage(); y = margin; }
-              pdf.addImage(png, "PNG", margin + (maxWidth - width) / 2, y, width, height);
+              pdf.addImage(rendered.dataUrl, "PNG", margin + (maxWidth - width) / 2, y, width, height);
               y += height + 3;
               if (visual.note) { addParagraphs(visual.note, 8, 3.5); }
             } catch (err) {
-              // One unavailable graphic does not prevent the remaining report from exporting.
+              omittedVisuals.push(visual.title);
+              addSectionHeader(visual.title, 12);
+              addParagraphs("Graphic could not be embedded in this PDF export.", 8, 3.5);
             }
           }
 
@@ -1645,9 +1658,11 @@
           addParagraphs(reportText, 10, 4.3);
 
           pdf.save("terra-range-management-report.pdf");
-          $("reportChatStatus").textContent = "Full PDF report exported.";
+          $("reportChatStatus").textContent = omittedVisuals.length
+            ? `PDF exported; could not embed: ${omittedVisuals.join(", ")}.`
+            : "Full PDF report exported.";
         } catch (err) {
-          $("reportChatStatus").textContent = "PDF export is unavailable in this browser. Use the browser print dialog as a fallback.";
+          $("reportChatStatus").textContent = `PDF export failed${err?.message ? `: ${err.message}` : ""}. Opening the browser print dialog as a fallback.`;
           if (window.print) {
             window.print();
           }

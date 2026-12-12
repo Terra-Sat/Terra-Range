@@ -10,6 +10,7 @@ checking your real columns with:
 import base64
 import html
 import json
+import logging
 import os
 import re
 import urllib.request
@@ -22,6 +23,8 @@ from django.http import Http404, JsonResponse
 
 from .models import ClimateIndex, SeasonalOutlook, WardIndicator, WardStat, WaterPoint
 from .services import build_pasture_health_series
+
+logger = logging.getLogger(__name__)
 
 OPENROUTER_MODELS = [
     "openai/gpt-oss-20b",
@@ -760,7 +763,7 @@ def trend_report_poc(request):
     if request.method == "POST" and request.body:
         try:
             payload = json.loads(request.body.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             payload = {}
         if isinstance(payload, dict):
             params = payload
@@ -775,9 +778,16 @@ def trend_report_poc(request):
     ward_code = params.get("ward_code")
     user_prompt = params.get("prompt") or params.get("message") or params.get("question")
     model_name = params.get("model")
-    start_date = _parse_iso_date(params.get("start_date") or params.get("start") or request.GET.get("start_date"), "start_date")
-    end_date = _parse_iso_date(params.get("end_date") or params.get("end") or request.GET.get("end_date"), "end_date")
-    months = int(params.get("months", request.GET.get("months", "36")))
+    try:
+        start_date = _parse_iso_date(params.get("start_date") or params.get("start") or request.GET.get("start_date"), "start_date")
+        end_date = _parse_iso_date(params.get("end_date") or params.get("end") or request.GET.get("end_date"), "end_date")
+        months = int(params.get("months", request.GET.get("months", "36")))
+        if not 1 <= months <= 120:
+            raise ValueError("months must be between 1 and 120")
+        if start_date and end_date and start_date > end_date:
+            raise ValueError("start_date must be on or before end_date")
+    except (ValueError, TypeError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
 
     try:
         if indicator_key in {"pasture_health", "pasture-health"}:
@@ -823,34 +833,36 @@ def trend_report_poc(request):
             "end_date": end_date.isoformat() if end_date else None,
         }, status=404)
 
-    if len(series) > months:
-        series = series[-months:]
-
-    forecast = _seasonal_three_month_forecast(series)
-    chart = _chart_payload(series, forecast)
-    analysis = _report_factor_analysis(ward_code, start_date, end_date, indicator_key, series)
     try:
-        map_svg = _report_map_svg(indicator_key, ward_code, end_date)
-    except Exception:
-        map_svg = ""
-    heatmap_svg = _report_heatmap_svg(analysis)
-    model_used = _resolve_openrouter_model(model_name)
-    report = _generate_trend_report(
-        indicator,
-        ward_code,
-        series,
-        forecast,
-        start_date.isoformat() if start_date else None,
-        end_date.isoformat() if end_date else None,
-        analysis,
-        model_used,
-        user_prompt,
-    )
+        if len(series) > months:
+            series = series[-months:]
 
-    latest_month = series[-1]["month"] if series else None
-    same_month_history = _same_month_history(series, latest_month) if latest_month else []
+        forecast = _seasonal_three_month_forecast(series)
+        chart = _chart_payload(series, forecast)
+        analysis = _report_factor_analysis(ward_code, start_date, end_date, indicator_key, series)
+        try:
+            map_svg = _report_map_svg(indicator_key, ward_code, end_date)
+        except Exception:
+            logger.exception("Report map generation failed (indicator=%s, ward=%s)", indicator_key, ward_code)
+            map_svg = ""
+        heatmap_svg = _report_heatmap_svg(analysis)
+        model_used = _resolve_openrouter_model(model_name)
+        report = _generate_trend_report(
+            indicator,
+            ward_code,
+            series,
+            forecast,
+            start_date.isoformat() if start_date else None,
+            end_date.isoformat() if end_date else None,
+            analysis,
+            model_used,
+            user_prompt,
+        )
 
-    return JsonResponse({
+        latest_month = series[-1]["month"] if series else None
+        same_month_history = _same_month_history(series, latest_month) if latest_month else []
+
+        return JsonResponse({
         "indicator": indicator_key,
         "ward_code": ward_code,
         "model_used": model_used,
@@ -873,7 +885,10 @@ def trend_report_poc(request):
                     "note": "Each factor is scaled within its own observed range; colours are not a shared risk score."},
         "community_conflict_outlook": None,
         "management_report": report,
-    })
+        })
+    except Exception:
+        logger.exception("Report generation failed (indicator=%s, ward=%s)", indicator_key, ward_code)
+        return JsonResponse({"error": "Report generation failed. See application logs for the underlying error."}, status=500)
 
 
 def trend_report_chat(request):
