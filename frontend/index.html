@@ -559,6 +559,31 @@
         padding-top: 8px;
         border-top: 1px solid var(--line);
       }
+      #card details.card-sec > summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        list-style: none;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      #card details > summary::-webkit-details-marker { display: none; }
+      #card details.card-sec > summary::after {
+        content: "";
+        width: 7px;
+        height: 7px;
+        flex: 0 0 7px;
+        border-right: 1.5px solid currentColor;
+        border-bottom: 1.5px solid currentColor;
+        transform: rotate(45deg) translateY(-2px);
+      }
+      #card details.card-sec[open] > summary { margin-bottom: 8px; }
+      #card details.card-sec[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
       .card-sec h4 {
         margin: 0 0 6px;
         font-size: 11px;
@@ -1390,7 +1415,11 @@
             <div id="mapCompositionControls" hidden>
               <p class="control-label" id="mapIndicatorLabel">Indicators</p>
               <div id="mapIndicatorList" role="group" aria-labelledby="mapIndicatorLabel"></div>
-              <p id="mapCompareHint" class="range-caveat" hidden>Two indicators are selected to start. Choose any two; they appear in separate, fully opaque maps with the same period, boundary level and synchronized navigation.</p>
+              <p id="mapCompareHint" class="range-caveat" hidden>
+                Two indicators are selected to start. Choose any two; they appear in separate, fully opaque maps with the same period, boundary level and synchronized navigation.
+                Download both panels together as one image:
+                <button type="button" id="comparisonPngExport" class="mini">Download both maps as PNG</button>
+              </p>
               <div id="mapWeightWrap" hidden>
                 <label for="mapWeightMode">Composite weights</label>
                 <select id="mapWeightMode">
@@ -3018,10 +3047,10 @@
 
           const conflict = getWardConflictOutlook(f.n.code);
           if (conflict) {
-            const risk = document.createElement("div");
+            const risk = document.createElement("details");
             risk.className = "card-sec";
             risk.innerHTML = `
-              <h4>Community & Conflict Outlook</h4>
+              <summary>Community & Conflict Outlook</summary>
               <div class="card-metrics">
                 <div><strong>Risk score</strong>${conflict.score}/100</div>
                 <div><strong>Level</strong>${conflict.level}</div>
@@ -4445,6 +4474,7 @@
       async function exportMap(format, clickedButton) {
         const buttons = [...$("mapExportButtons").querySelectorAll("button")];
         buttons.forEach((button) => { button.disabled = true; });
+        if (clickedButton) clickedButton.disabled = true;
         try {
           const payload = mapExportPayload();
           $("mapToolsStatus").textContent = `Preparing ${format.toUpperCase()} download…`;
@@ -4496,6 +4526,7 @@
           $("mapToolsStatus").textContent = `Map export failed: ${error.message}`;
         } finally {
           buttons.forEach((button) => { button.disabled = false; });
+          if (clickedButton) clickedButton.disabled = false;
           if (clickedButton) clickedButton.focus();
         }
       }
@@ -4751,6 +4782,7 @@
           const button = e.target.closest("[data-map-export]");
           if (button) void exportMap(button.dataset.mapExport, button);
         };
+        $("comparisonPngExport").onclick = (e) => void exportMap("png", e.currentTarget);
         $("rangeVciBtn").onclick = () => showRangelandIndicator("vci3");
         $("rangeRainBtn").onclick = () => showRangelandIndicator("rain_pon3");
         $("conflictToggle").onchange = (e) => {
