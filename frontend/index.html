@@ -59,7 +59,7 @@
         color: var(--ink);
         font: 15px/1.45 "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         display: grid;
-        grid-template-columns: 350px 1fr;
+        grid-template-columns: 370px minmax(0, 1fr);
       }
       aside {
         background: var(--panel);
@@ -256,8 +256,196 @@
         color: var(--muted);
         font-size: 12px;
       }
+      #sidebar {
+        min-width: 0;
+        background: var(--paper);
+        backdrop-filter: none;
+        gap: 0;
+        overscroll-behavior: contain;
+      }
+      #sidebar > header {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        padding: 15px 16px 13px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+        backdrop-filter: blur(12px);
+      }
+      #sidebar > header p { max-width: 290px; }
+      #sidebar > header .mini { margin-top: 10px !important; }
+      #sidebar section.sidebar-card,
+      #sidebar details.sidebar-card {
+        margin: 12px 12px 0;
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--surface);
+        box-shadow: 0 2px 8px rgba(20, 35, 38, 0.045);
+      }
+      #sidebar h2 {
+        margin: 0 0 12px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+      #sidebar .control-block + .control-block,
+      #sidebar .unit-browser {
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      #sidebar .control-label {
+        margin: 0 0 4px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      #sidebar .unit-browser h3,
+      #sidebar .layer-setting h3 {
+        margin: 0 0 8px;
+        color: var(--ink);
+        font-size: 14px;
+        font-weight: 700;
+      }
+      #sidebar #list {
+        max-height: 170px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+      }
+      #sidebar .layer-setting-heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      #sidebar .layer-setting h3 { margin: 0; }
+      .layer-default {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      #waterToggle { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #sidebar .sidebar-subsection {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      #sidebar details.sidebar-subsection > summary,
+      #sidebar details.sidebar-disclosure > summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        color: var(--ink);
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        list-style: none;
+      }
+      #sidebar details > summary::-webkit-details-marker { display: none; }
+      #sidebar details.sidebar-subsection > summary::after,
+      #sidebar details.sidebar-disclosure > summary::after,
+      #mapExportDetails > summary::after {
+        content: "";
+        width: 7px;
+        height: 7px;
+        flex: 0 0 7px;
+        border-right: 1.5px solid currentColor;
+        border-bottom: 1.5px solid currentColor;
+        transform: rotate(45deg) translateY(-2px);
+        transition: transform 140ms ease;
+      }
+      #sidebar details[open] > summary::after {
+        transform: rotate(225deg) translate(-1px, -1px);
+      }
+      #sidebar details.sidebar-subsection[open] > summary { margin-bottom: 10px; }
+      #sidebar .disclosure-content { padding-bottom: 2px; }
+      #sidebar #pixSec,
+      #sidebar #populationSec {
+        padding-right: 0;
+        padding-bottom: 0;
+        padding-left: 0;
+        border-right: 0;
+        border-bottom: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      #sidebar #pixSec .disclosure-content,
+      #sidebar #populationSec .disclosure-content { padding-top: 2px; }
+      #sidebar #populationSec label { margin-top: 8px; }
+      #sidebar #populationToggle { width: auto; margin: 0; }
+      #sidebar .inline-control {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--ink);
+        font-size: 13px;
+      }
+      #sidebar .population-legend {
+        margin-top: 8px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      #sidebar .population-legend > div:first-child {
+        display: flex;
+        justify-content: space-between;
+      }
+      .population-ramp {
+        height: 10px;
+        border-radius: 5px;
+        background: linear-gradient(90deg, #f4f1de, #e07a3f, #7c1d2a);
+      }
+      #sidebar .sidebar-help {
+        margin: 6px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      #sidebar #mapCompositionDetails {
+        margin-top: 10px;
+        padding-top: 10px;
+      }
+      #sidebar #mapCompositionDetails[open] > summary { margin-bottom: 10px; }
+      #sidebar .sidebar-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 15;
+        margin-top: auto;
+        padding: 12px;
+        background: var(--panel);
+        border-top: 1px solid var(--line);
+        backdrop-filter: blur(12px);
+      }
+      #mapExportDetails > summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: var(--lc);
+        color: #fff;
+        cursor: pointer;
+        list-style: none;
+      }
+      #mapExportDetails > summary span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; font-weight: 700; }
+      #mapExportDetails > summary small { color: rgba(255, 255, 255, 0.82); font-size: 10px; font-weight: 400; }
+      #mapExportDetails[open] > summary { border-radius: 9px 9px 0 0; }
+      #sidebar #mapExportButtons {
+        margin-top: 0;
+        padding: 9px;
+        border: 1px solid var(--line);
+        border-top: 0;
+        border-radius: 0 0 9px 9px;
+        background: var(--surface);
+      }
+      #sidebar #mapToolsStatus { overflow-wrap: anywhere; }
+      #sidebar #err { margin: 12px; }
       main {
         position: relative;
+        min-width: 0;
         min-height: 0;
         height: 100vh;
         display: grid;
@@ -1042,13 +1230,16 @@
       #pixErr[hidden] { display: none; }
       /* responsive + motion: last so they override the base rules above */
       @media (max-width: 820px) {
-        body { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; }
+        body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; height: auto; }
         main { order: -1; grid-template-rows: auto 55vh auto; }
         main.compare-mode { grid-template-rows: auto minmax(75vh, 85vh) auto; }
         #mapwrap.is-split { grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
         #mapwrap.is-split #map { height: 100%; }
         #comparisonPane { border-left: 0; border-top: 1px solid var(--line); }
         aside { border-right: 0; }
+        #sidebar { min-height: auto; overflow: visible; }
+        #sidebar > header { position: static; }
+        #sidebar .sidebar-footer { position: static; }
         #card { width: auto; left: 12px; }
         #kpis { grid-template-columns: 1fr 1fr; }
         #dock { grid-template-columns: 1fr; height: auto; background: transparent; border-top: 0; gap: 0; }
@@ -1060,7 +1251,7 @@
     </style>
   </head>
   <body>
-    <aside>
+    <aside id="sidebar" aria-label="Dashboard controls">
       <header>
         <div class="brand-block">
           <img class="brand-mark" src="{% static 'logo.png' %}" alt="Terra Range logo" />
@@ -1069,38 +1260,90 @@
         <p>Administrative boundaries and pasture intelligence dashboard.</p>
         <button id="themeToggle" class="mini" style="margin-top: 8px" type="button">Toggle dark mode</button>
       </header>
-      <section>
-        <h2>Water access</h2>
-        <div class="seg" id="waterToggle" role="group" aria-label="Water points visibility">
-          <button type="button" id="waterBtnOff" aria-pressed="false" data-visible="false">Off</button>
-          <button type="button" id="waterBtnOn" aria-pressed="true" data-visible="true">On</button>
-        </div>
-        <div id="waterSummary" aria-live="polite"></div>
-      </section>
-      <section>
-        <h2>Boundary level</h2>
-        <div class="seg" id="seg" role="group" aria-label="Boundary level"></div>
-      </section>
-      <section>
-        <h2>Focus</h2>
-        <label for="fConst">Constituency</label>
-        <select id="fConst"></select>
-        <label for="fWard">Ward</label>
-        <select id="fWard"></select>
-        <label for="bmSel">Basemap</label>
-        <select id="bmSel"></select>
-        <div id="note" role="status" hidden></div>
-      </section>
-      <section>
-        <h2 id="listTitle">Units</h2>
-        <input type="search" id="q" placeholder="Search by name" aria-label="Search by name" />
-        <ul id="list"></ul>
-      </section>
-      <section id="indSec"></section>
 
-      <section id="mapToolsSec">
-        <h2>Map composition &amp; downloads</h2>
-        <label for="mapMode">Map display</label>
+      <section id="placeSec" class="sidebar-card">
+        <h2>Place</h2>
+        <div class="control-block">
+          <p class="control-label">Boundary level</p>
+          <div class="seg" id="seg" role="group" aria-label="Boundary level"></div>
+        </div>
+        <div class="control-block">
+          <label for="fConst">Constituency</label>
+          <select id="fConst"></select>
+          <label for="fWard">Ward</label>
+          <select id="fWard"></select>
+          <label for="bmSel">Basemap</label>
+          <select id="bmSel"></select>
+          <div id="note" role="status" hidden></div>
+        </div>
+        <div class="unit-browser">
+          <h3 id="listTitle">Units</h3>
+          <input type="search" id="q" placeholder="Search by name" aria-label="Search by name" />
+          <ul id="list"></ul>
+        </div>
+      </section>
+
+      <section id="indSec" class="sidebar-card"></section>
+
+      <section id="layersSec" class="sidebar-card">
+        <h2>Layers</h2>
+        <div class="layer-setting">
+          <div class="layer-setting-heading">
+            <h3>Water points</h3>
+            <span class="layer-default">On by default</span>
+          </div>
+          <div class="seg" id="waterToggle" role="group" aria-label="Water points visibility">
+            <button type="button" id="waterBtnOff" aria-pressed="false" data-visible="false">Off</button>
+            <button type="button" id="waterBtnOn" aria-pressed="true" data-visible="true">On</button>
+          </div>
+          <div id="waterSummary" aria-live="polite"></div>
+        </div>
+
+        <details id="pixSec" class="sidebar-subsection">
+          <summary>Pixel imagery</summary>
+          <div class="disclosure-content">
+            <div class="pix-seg" role="group" aria-label="Pixel indicator">
+              <button type="button" id="pixBtnOff" aria-pressed="true" data-pind="">Off</button>
+              <button type="button" id="pixBtnVci" aria-pressed="false" data-pind="vci">VCI</button>
+              <button type="button" id="pixBtnNdvi" aria-pressed="false" data-pind="ndvi">NDVI</button>
+            </div>
+            <div id="pixCtl" hidden>
+              <label for="pixPeriodSel">Period</label>
+              <select id="pixPeriodSel" aria-label="Pixel period"></select>
+              <div id="pixOpacityWrap">
+                <span>Opacity</span>
+                <input type="range" id="pixOpacity" min="0" max="100" value="70" aria-label="Layer opacity">
+                <span id="pixOpacityVal">70%</span>
+              </div>
+              <div id="pixLegend" aria-label="VCI class legend"></div>
+              <div id="pixRamp" hidden style="background:linear-gradient(90deg,#785028,#be8c50,#ebd782,#aacf5a,#3ca03c,#005a28)"></div>
+              <div id="pixLg" hidden><span>−0.2</span><span>0.8</span></div>
+              <p id="pixNote" hidden></p>
+              <p id="pixErr" hidden></p>
+            </div>
+          </div>
+        </details>
+
+        <details id="populationSec" class="sidebar-subsection">
+          <summary>Population estimates</summary>
+          <div class="disclosure-content">
+            <label class="inline-control">
+              <input id="populationToggle" type="checkbox" /> Show ward population
+            </label>
+            <label for="populationYear">WorldPop estimate year</label>
+            <select id="populationYear" aria-label="WorldPop estimate year" disabled></select>
+            <div id="populationLegend" hidden class="population-legend">
+              <div><span id="populationMin"></span><span id="populationMax"></span></div>
+              <div class="population-ramp"></div>
+            </div>
+            <p id="populationNote" class="sidebar-help">WorldPop ward-level estimates. Not a household count.</p>
+          </div>
+        </details>
+      </section>
+
+      <section id="mapToolsSec" class="sidebar-card">
+        <h2>Map display</h2>
+        <label for="mapMode">Display mode</label>
         <select id="mapMode">
           <option value="single">Single indicator</option>
           <option value="composite">Composite index</option>
@@ -1112,101 +1355,81 @@
           <option value="viridis">Color-blind safe · Viridis / teal–brown</option>
           <option value="cividis">Color-blind safe · Cividis / purple–orange</option>
         </select>
-        <p class="range-caveat">Sequential ramps show quantities; diverging ramps mark each indicator’s reference midpoint.</p>
-        <div id="mapCompositionControls" hidden>
-          <label>Indicators</label>
-          <div id="mapIndicatorList"></div>
-          <p id="mapCompareHint" class="range-caveat" hidden>Choose exactly two indicators. They appear in separate, fully opaque maps with the same period, boundary level and synchronized navigation.</p>
-          <div id="mapWeightWrap" hidden>
-            <label for="mapWeightMode">Composite weights</label>
-            <select id="mapWeightMode">
-              <option value="equal">Equal weights</option>
-              <option value="custom">Custom weights</option>
-            </select>
-            <div id="mapWeightInputs"></div>
+        <p class="sidebar-help">Sequential ramps show quantities; diverging ramps mark the indicator’s reference midpoint.</p>
+        <details id="mapCompositionDetails" class="sidebar-subsection">
+          <summary>Compare and compose</summary>
+          <div class="disclosure-content">
+            <div id="mapCompositionControls" hidden>
+              <p class="control-label" id="mapIndicatorLabel">Indicators</p>
+              <div id="mapIndicatorList" role="group" aria-labelledby="mapIndicatorLabel"></div>
+              <p id="mapCompareHint" class="range-caveat" hidden>Choose exactly two indicators. They appear in separate, fully opaque maps with the same period, boundary level and synchronized navigation.</p>
+              <div id="mapWeightWrap" hidden>
+                <label for="mapWeightMode">Composite weights</label>
+                <select id="mapWeightMode">
+                  <option value="equal">Equal weights</option>
+                  <option value="custom">Custom weights</option>
+                </select>
+                <div id="mapWeightInputs"></div>
+              </div>
+              <div id="mapCompositionLegend"></div>
+              <p id="mapCompositeHint" class="range-caveat">
+                Each indicator is min-max normalized across the visible map units for the selected month. Available
+                indicators are combined per unit; missing values are excluded and weights renormalized. This neutral
+                index is not a risk score and should not be compared across months.
+              </p>
+            </div>
           </div>
-          <div id="mapCompositionLegend"></div>
-          <p id="mapCompositeHint" class="range-caveat">
-            Each indicator is min-max normalized across the visible map units for the selected month. Available
-            indicators are combined per unit; missing values are excluded and weights renormalized. This neutral
-            index is not a risk score and should not be compared across months.
-          </p>
-        </div>
-        <div id="mapExportButtons" role="group" aria-label="Download map">
-          <button type="button" data-map-export="png">PNG image</button>
-          <button type="button" data-map-export="svg">SVG map</button>
-          <button type="button" data-map-export="geojson">GeoJSON</button>
-          <button type="button" data-map-export="csv">CSV data</button>
-          <button type="button" data-map-export="geotiff">GeoTIFF</button>
-        </div>
-        <p class="range-caveat">Legends show units, scale and mapped min/max, period, interpretation and no-data key. Composite legends also list selected indicators and weights; these details are included in PNG/SVG and visualization metadata.</p>
-        <p id="mapToolsStatus" role="status" aria-live="polite">Map downloads use the current boundary level, focus and period.</p>
+        </details>
       </section>
 
-      <section id="rangelandSec">
-        <h2>Rangeland condition</h2>
-        <div class="range-actions" role="group" aria-label="Rangeland map indicator">
-          <button type="button" id="rangeVciBtn" aria-pressed="false">Vegetation · VCI 3-month</button>
-          <button type="button" id="rangeRainBtn" aria-pressed="false">Rainfall · % normal</button>
-        </div>
-        <div class="range-summary" id="rangeConditionSummary" role="status" aria-live="polite">
-          Loading ward-level condition data…
-        </div>
-        <div class="range-zones" id="rangeZoneSummary"></div>
-        <p class="range-caveat">
-          Satellite vegetation and rainfall indicators are modelled evidence, not field-verified degradation.
-          Low vegetation readings alone do not establish degradation. Interpret them with season, rainfall,
-          vegetation type and local observations.
-        </p>
-        <p class="range-summary">The trend chart below follows the selected ward and indicator. Comparisons use
-          the same calendar month in earlier years where data allow.</p>
-      </section>
-
-      <!-- ── Pixel raster layers (VCI / NDVI) ────────────────────────── -->
-      <section id="pixSec">
-        <h2>Pixel raster layers</h2>
-        <div class="pix-seg" role="group" aria-label="Pixel indicator">
-          <button type="button" id="pixBtnOff"  aria-pressed="true"  data-pind="">Off</button>
-          <button type="button" id="pixBtnVci"  aria-pressed="false" data-pind="vci">VCI</button>
-          <button type="button" id="pixBtnNdvi" aria-pressed="false" data-pind="ndvi">NDVI</button>
-        </div>
-        <div id="pixCtl" hidden>
-          <label for="pixPeriodSel" style="font-size:13px;color:var(--muted);display:block;margin-bottom:2px">Period</label>
-          <select id="pixPeriodSel" aria-label="Pixel period"></select>
-          <div id="pixOpacityWrap">
-            <span>Opacity</span>
-            <input type="range" id="pixOpacity" min="0" max="100" value="70" aria-label="Layer opacity">
-            <span id="pixOpacityVal">70%</span>
+      <section id="insightsSec" class="sidebar-card">
+        <h2>Insights</h2>
+        <details id="rangelandSec" class="sidebar-subsection">
+          <summary>Rangeland condition</summary>
+          <div class="disclosure-content">
+            <div class="range-actions" role="group" aria-label="Rangeland map indicator">
+              <button type="button" id="rangeVciBtn" aria-pressed="false">Vegetation · VCI 3-month</button>
+              <button type="button" id="rangeRainBtn" aria-pressed="false">Rainfall · % normal</button>
+            </div>
+            <div class="range-summary" id="rangeConditionSummary" role="status" aria-live="polite">
+              Loading ward-level condition data…
+            </div>
+            <div class="range-zones" id="rangeZoneSummary"></div>
+            <p class="range-caveat">
+              Satellite vegetation and rainfall indicators are modelled evidence, not field-verified degradation.
+              Low vegetation readings alone do not establish degradation. Interpret them with season, rainfall,
+              vegetation type and local observations.
+            </p>
+            <p class="range-summary">The trend chart below follows the selected ward and indicator. Comparisons use
+              the same calendar month in earlier years where data allow.</p>
           </div>
-          <!-- VCI class legend -->
-          <div id="pixLegend" aria-label="VCI class legend"></div>
-          <!-- NDVI ramp legend -->
-          <div id="pixRamp" hidden style="background:linear-gradient(90deg,#785028,#be8c50,#ebd782,#aacf5a,#3ca03c,#005a28)"></div>
-          <div id="pixLg" hidden><span>−0.2</span><span>0.8</span></div>
-          <p id="pixNote" hidden></p>
-          <p id="pixErr"  hidden></p>
-        </div>
+        </details>
       </section>
 
-      <section id="populationSec">
-        <h2>Population map</h2>
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px">
-          <input id="populationToggle" type="checkbox" /> Show estimated population by ward
-        </label>
-        <label for="populationYear" style="display:block;font-size:12px;color:var(--muted);margin-top:8px">WorldPop estimate year</label>
-        <select id="populationYear" aria-label="WorldPop estimate year" disabled></select>
-        <div id="populationLegend" hidden style="margin-top:8px;font-size:12px;color:var(--muted)">
-          <div style="display:flex;justify-content:space-between"><span id="populationMin"></span><span id="populationMax"></span></div>
-          <div style="height:10px;border-radius:5px;background:linear-gradient(90deg,#f4f1de,#e07a3f,#7c1d2a)"></div>
+      <details id="dataChecksSec" class="sidebar-card sidebar-disclosure">
+        <summary>Data quality</summary>
+        <div class="disclosure-content">
+          <ul id="checks"></ul>
         </div>
-        <p id="populationNote" style="font-size:12px;color:var(--muted);margin:6px 0 0">WorldPop ward-level estimates. Not a household count.</p>
-      </section>
-
-      <section>
-        <h2>Data checks</h2>
-        <ul id="checks"></ul>
-      </section>
+      </details>
       <div id="err" role="alert" hidden></div>
+
+      <div class="sidebar-footer">
+        <details id="mapExportDetails">
+          <summary>
+            <span>Download current map<small>PNG · SVG · GeoJSON · CSV · GeoTIFF</small></span>
+          </summary>
+          <div id="mapExportButtons" role="group" aria-label="Download map">
+            <button type="button" data-map-export="png">PNG image</button>
+            <button type="button" data-map-export="svg">SVG map</button>
+            <button type="button" data-map-export="geojson">GeoJSON</button>
+            <button type="button" data-map-export="csv">CSV data</button>
+            <button type="button" data-map-export="geotiff">GeoTIFF</button>
+          </div>
+          <p class="sidebar-help">Image exports include legends. Data exports include values and map styling metadata.</p>
+        </details>
+        <p id="mapToolsStatus" role="status" aria-live="polite">Map downloads use the current boundary level, focus and period.</p>
+      </div>
     </aside>
     <main id="main" class="no-dock">
       <div id="kpis" aria-live="polite"></div>
@@ -2840,9 +3063,9 @@
          confirm against the current NDMA bulletin methodology before operational use.
          ===================================================================== */
       const IND = {
-        /* ── 🌿 Vegetation & Forage ── */
+        /* Vegetation & Forage */
         vci3: {
-          label: "VCI, 3-month", group: "🌿 Vegetation & Forage", dec: 0, status: "Derived", flag: 50, lines: [50, 35, 20],
+          label: "VCI, 3-month", group: "Vegetation & Forage", dec: 0, status: "Derived", flag: 50, lines: [50, 35, 20],
           note: "Vegetation Condition Index vs 2001-2025 baseline. Low = poor condition.",
           units: "index (0–100)", favorability: "Higher is generally favorable; low values indicate poor vegetation condition.",
           midpoint: 50, midpointLabel: "condition threshold",
@@ -2850,7 +3073,7 @@
           classes: [[20, "Emergency"], [35, "Alarm"], [50, "Alert"], [1e9, "Normal"]],
         },
         vci: {
-          label: "VCI, single composite", group: "🌿 Vegetation & Forage", dec: 0, status: "Derived", flag: 50, lines: [50, 35, 20],
+          label: "VCI, single composite", group: "Vegetation & Forage", dec: 0, status: "Derived", flag: 50, lines: [50, 35, 20],
           note: "Noisier than the 3-month VCI; use for timing, not classification.",
           units: "index (0–100)", favorability: "Higher is generally favorable; low values indicate poor vegetation condition.",
           midpoint: 50, midpointLabel: "condition threshold",
@@ -2858,47 +3081,47 @@
           classes: [[20, "Emergency"], [35, "Alarm"], [50, "Alert"], [1e9, "Normal"]],
         },
         ndvi: {
-          label: "NDVI (MODIS 250m)", group: "🌿 Vegetation & Forage", dec: 2, status: "Observed", lines: [],
+          label: "NDVI (MODIS 250m)", group: "Vegetation & Forage", dec: 2, status: "Observed", lines: [],
           note: "MODIS 250 m ward mean. Shown only where at least half the ward has valid pixels.",
           units: "unitless index", favorability: "Higher means greener vegetation; greenness alone does not establish forage quality.",
           stops: [[0.1, "#f6e8c3"], [0.25, "#d9ef8b"], [0.4, "#66bd63"], [0.6, "#1a9850"]],
         },
         pasture_health: {
-          label: "Pasture Health", group: "🌿 Vegetation & Forage", dec: 0, status: "Derived", flag: 60, lines: [60, 50, 35],
+          label: "Pasture Health", group: "Vegetation & Forage", dec: 0, status: "Derived", flag: 60, lines: [60, 50, 35],
           note: "Composite score built from VCI, NDVI and rainfall signal. Higher is healthier grazing condition.",
           units: "score (0–100)", favorability: "Higher indicates healthier modeled grazing condition.",
           stops: [[0, "#a63603"], [35, "#e6550d"], [50, "#fdd36b"], [60, "#a6d96a"], [80, "#4daf4a"], [100, "#1a9641"]],
           classes: [[35, "Critical"], [50, "Stressed"], [60, "Moderate"], [1e9, "Healthy"]],
         },
         ndvi_anom: {
-          label: "NDVI anomaly", group: "🌿 Vegetation & Forage", dec: 2, status: "Derived", lines: [0],
+          label: "NDVI anomaly", group: "Vegetation & Forage", dec: 2, status: "Derived", lines: [0],
           note: "Departure from the baseline mean for the same composite.",
           units: "unitless NDVI difference", favorability: "Above 0 is greener than baseline; below 0 is less green.",
           midpoint: 0, midpointLabel: "baseline",
           stops: [[-0.15, "#8c510a"], [0, "#f5f5f5"], [0.15, "#01665e"]],
         },
         evi: {
-          label: "EVI (Enhanced Vegetation)", group: "🌿 Vegetation & Forage", dec: 2, status: "Observed", lines: [],
+          label: "EVI (Enhanced Vegetation)", group: "Vegetation & Forage", dec: 2, status: "Observed", lines: [],
           note: "MODIS Enhanced Vegetation Index (less sensitive to soil background than NDVI).",
           units: "unitless index", favorability: "Higher means greater vegetation greenness; interpret with vegetation type and season.",
           stops: [[0.05, "#ffffe5"], [0.15, "#d9f0a3"], [0.3, "#78c679"], [0.55, "#006837"]],
         },
         npp_kgc_m2: {
-          label: "NPP Annual Biomass (kg C/m²/yr)", group: "🌿 Vegetation & Forage", dec: 3, status: "Observed", lines: [],
+          label: "NPP Annual Biomass (kg C/m²/yr)", group: "Vegetation & Forage", dec: 3, status: "Observed", lines: [],
           note: "MODIS Annual Net Primary Production. Proxy for rangeland forage accumulation.",
           units: "kg C/m²/year", favorability: "Higher indicates more modeled annual plant production; it is a forage proxy, not a forage-quality measure.",
           stops: [[0.02, "#ffffe5"], [0.08, "#d9f0a3"], [0.2, "#78c679"], [0.45, "#006837"]],
         },
         npp_dn_wapor: {
-          label: "WaPOR Dekadal Biomass", group: "🌿 Vegetation & Forage", dec: 1, status: "Observed", lines: [],
+          label: "WaPOR Dekadal Biomass", group: "Vegetation & Forage", dec: 1, status: "Observed", lines: [],
           note: "FAO WaPOR dekadal net primary production proxy.",
           units: "raw digital number (scale factor not applied)", favorability: "Not interpretable as physical biomass until WaPOR scale factors are applied.",
           stops: [[0, "#f7fcb9"], [40, "#addd8e"], [120, "#31a354"]],
         },
 
-        /* ── 🌧️ Rainfall & Drought ── */
+        /* Rainfall & Drought */
         rain_spi3: {
-          label: "SPI, 3-month", group: "🌧️ Rainfall & Drought", dec: 2, status: "Derived", flag: -1, lines: [-1, -1.5, -2],
+          label: "SPI, 3-month", group: "Rainfall & Drought", dec: 2, status: "Derived", flag: -1, lines: [-1, -1.5, -2],
           note: "Standardised Precipitation Index (CHIRPS, 1991-2020 baseline). Negative = drier.",
           units: "standard deviations (SPI)", favorability: "Higher means wetter / less drought; extreme rainfall hazards require separate assessment.",
           midpoint: 0, midpointLabel: "near normal",
@@ -2906,84 +3129,84 @@
           classes: [[-2, "Extremely dry"], [-1.5, "Severely dry"], [-1, "Moderately dry"], [1e9, "Near normal or wetter"]],
         },
         rain_pon3: {
-          label: "Rainfall, % of normal (3-month)", group: "🌧️ Rainfall & Drought", dec: 0, status: "Derived", lines: [100, 50],
+          label: "Rainfall, % of normal (3-month)", group: "Rainfall & Drought", dec: 0, status: "Derived", lines: [100, 50],
           note: "3-month total as a percentage of the 1991-2020 mean for the same months.",
           units: "% of normal", favorability: "100% is normal; below is a deficit and above is a surplus, not simply better.",
           midpoint: 100, midpointLabel: "normal rainfall",
           stops: [[0, "#8c510a"], [50, "#d8b365"], [100, "#f5f5f5"], [150, "#80cdc1"], [200, "#01665e"]],
         },
         rain_mm: {
-          label: "CHIRPS Monthly rain (mm)", group: "🌧️ Rainfall & Drought", dec: 0, status: "Observed", lines: [],
+          label: "CHIRPS Monthly rain (mm)", group: "Rainfall & Drought", dec: 0, status: "Observed", lines: [],
           note: "CHIRPS v2.0 satellite-gauge ward mean rainfall.",
           units: "mm/month", favorability: "More rain is not automatically better; compare with the season and local normal.",
           stops: [[0, "#f7fbff"], [30, "#9ecae1"], [100, "#3182bd"], [250, "#08306b"]],
         },
         era5_precip_sum: {
-          label: "ERA5 Monthly precipitation (m)", group: "🌧️ Rainfall & Drought", dec: 3, status: "Observed", lines: [],
+          label: "ERA5 Monthly precipitation (m)", group: "Rainfall & Drought", dec: 3, status: "Observed", lines: [],
           note: "ECMWF ERA5-Land total monthly precipitation sum in metres.",
           units: "m/month", favorability: "More rain is not automatically better; compare with the season and local normal.",
           stops: [[0, "#f7fbff"], [0.03, "#9ecae1"], [0.08, "#3182bd"], [0.2, "#08306b"]],
         },
 
-        /* ── 🌡️ Temperature & Thermal Stress ── */
+        /* Temperature & Thermal Stress */
         lst_day_k: {
-          label: "Land Surface Temp Day (MODIS, K)", group: "🌡️ Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [318],
+          label: "Land Surface Temp Day (MODIS, K)", group: "Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [318],
           note: "MODIS 1 km 8-day Day LST (Kelvin). Temperatures above 318 K (~45°C) cause severe livestock stress.",
           units: "K", favorability: "Lower generally means less heat stress; cold stress and local thresholds also matter.",
           stops: [[295, "#fee8c8"], [308, "#fdbb84"], [318, "#e34a33"], [328, "#b30000"]],
         },
         lst_night_k: {
-          label: "Land Surface Temp Night (MODIS, K)", group: "🌡️ Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [],
+          label: "Land Surface Temp Night (MODIS, K)", group: "Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [],
           note: "MODIS 1 km 8-day Night LST (Kelvin).",
           units: "K", favorability: "Context-dependent; consider both heat and cold stress.",
           stops: [[285, "#ece7f2"], [295, "#a6bddb"], [305, "#2b8cbe"]],
         },
         era5_temp_2m: {
-          label: "2m Air Temperature (ERA5, K)", group: "🌡️ Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [],
+          label: "2m Air Temperature (ERA5, K)", group: "Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [],
           note: "ECMWF ERA5-Land monthly mean 2m air temperature (Kelvin).",
           units: "K", favorability: "Context-dependent; consider both heat and cold stress.",
           stops: [[290, "#ffffcc"], [298, "#fecc5c"], [304, "#fd8d3c"], [310, "#e31a1c"]],
         },
         pwr_temp_max: {
-          label: "Max Air Temperature (NASA, °C)", group: "🌡️ Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [35, 40],
+          label: "Max Air Temperature (NASA, °C)", group: "Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [35, 40],
           note: "NASA POWER monthly mean daily maximum 2m air temperature (°C).",
           units: "°C", favorability: "Lower generally means less heat stress; cold stress and local thresholds also matter.",
           stops: [[20, "#ffffcc"], [28, "#fecc5c"], [35, "#fd8d3c"], [42, "#e31a1c"]],
         },
         pwr_temp_min: {
-          label: "Min Air Temperature (NASA, °C)", group: "🌡️ Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [],
+          label: "Min Air Temperature (NASA, °C)", group: "Temperature & Thermal Stress", dec: 1, status: "Observed", lines: [],
           note: "NASA POWER monthly mean daily minimum 2m air temperature (°C).",
           units: "°C", favorability: "Context-dependent; consider both heat and cold stress.",
           stops: [[10, "#f7fbff"], [16, "#9ecae1"], [22, "#3182bd"], [28, "#08519c"]],
         },
 
-        /* ── 💧 Soil Moisture & Evaporation ── */
+        /* Soil Moisture & Evaporation */
         era5_soil_water_l1: {
-          label: "Topsoil Moisture 0-7cm (m³/m³)", group: "💧 Soil Moisture & Evaporation", dec: 3, status: "Observed", lines: [0.1],
+          label: "Topsoil Moisture 0-7cm (m³/m³)", group: "Soil Moisture & Evaporation", dec: 3, status: "Observed", lines: [0.1],
           note: "ECMWF ERA5-Land topsoil moisture. Values < 0.1 m³/m³ denote critical wilting conditions.",
           units: "m³/m³", favorability: "Higher generally means more available topsoil water; interpret with season and drainage.",
           stops: [[0.04, "#d73027"], [0.1, "#fee08b"], [0.18, "#d9ef8b"], [0.28, "#1a9850"]],
         },
         era5_soil_water_l2: {
-          label: "Rootzone Moisture 7-28cm (m³/m³)", group: "💧 Soil Moisture & Evaporation", dec: 3, status: "Observed", lines: [0.1],
+          label: "Rootzone Moisture 7-28cm (m³/m³)", group: "Soil Moisture & Evaporation", dec: 3, status: "Observed", lines: [0.1],
           note: "ECMWF ERA5-Land rootzone soil water layer. Determines rangeland shrub and perennial forage persistence.",
           units: "m³/m³", favorability: "Higher generally means more root-zone water; interpret with season and drainage.",
           stops: [[0.04, "#d73027"], [0.1, "#fee08b"], [0.18, "#d9ef8b"], [0.28, "#1a9850"]],
         },
         era5_pet_sum: {
-          label: "Potential Evaporation (ERA5, m)", group: "💧 Soil Moisture & Evaporation", dec: 3, status: "Observed", lines: [],
+          label: "Potential Evaporation (ERA5, m)", group: "Soil Moisture & Evaporation", dec: 3, status: "Observed", lines: [],
           note: "ECMWF ERA5-Land monthly potential evaporation sum (m). Indicates drying demand on surface pans.",
           units: "m/month", favorability: "Lower means lower evaporative drying demand.",
           stops: [[0.08, "#ffffb2"], [0.16, "#fecc5c"], [0.24, "#fd8d3c"], [0.32, "#bd0026"]],
         },
         pwr_rh2m: {
-          label: "Relative Humidity (NASA, %)", group: "💧 Soil Moisture & Evaporation", dec: 1, status: "Observed", lines: [30, 60],
+          label: "Relative Humidity (NASA, %)", group: "Soil Moisture & Evaporation", dec: 1, status: "Observed", lines: [30, 60],
           note: "NASA POWER 2m relative humidity (%). Low RH rapidly dehydrates dry rangeland pasture.",
           units: "%", favorability: "Higher can reduce drying stress; interpret alongside temperature and heat stress.",
           stops: [[15, "#d73027"], [30, "#fee08b"], [50, "#d9ef8b"], [75, "#1a9850"]],
         },
         pwr_wind_2m: {
-          label: "Wind Speed 2m (NASA, m/s)", group: "💧 Soil Moisture & Evaporation", dec: 1, status: "Observed", lines: [],
+          label: "Wind Speed 2m (NASA, m/s)", group: "Soil Moisture & Evaporation", dec: 1, status: "Observed", lines: [],
           note: "NASA POWER monthly mean 2m wind speed (m/s). High winds accelerate pan evaporation.",
           units: "m/s", favorability: "Lower generally means less wind-driven evaporative stress.",
           stops: [[1, "#ffffd4"], [3, "#fed98e"], [5, "#fe9929"], [8, "#cc4c02"]],
@@ -4429,8 +4652,9 @@
         Object.entries(IND).forEach(([k, v]) =>
           (groups[v.group] = groups[v.group] || []).push(`<option value="${k}">${v.label}</option>`),
         );
-        $("indSec").innerHTML = `<h2>Indicator</h2>
-    <select id="indSel" aria-label="Indicator"><option value="">Boundaries only</option>${Object.entries(groups)
+        $("indSec").innerHTML = `<h2>Explore</h2>
+    <label for="indSel">Indicator</label>
+    <select id="indSel"><option value="">Boundaries only</option>${Object.entries(groups)
       .map(([g, o]) => `<optgroup label="${g}">${o.join("")}</optgroup>`)
       .join("")}</select>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 6px">
@@ -4454,6 +4678,7 @@
         $("indSel").onchange = (e) => setInd(e.target.value);
         $("mapMode").onchange = (e) => {
           S.mapMode = e.target.value;
+          $("mapCompositionDetails").open = S.mapMode !== "single";
           if (S.mapMode === "overlay" && S.mapIndicators.length > 2) {
             S.mapIndicators = S.mapIndicators.slice(0, 2);
           }
