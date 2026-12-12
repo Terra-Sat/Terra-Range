@@ -574,16 +574,19 @@
       }
       #card details > summary::-webkit-details-marker { display: none; }
       #card details.card-sec > summary::after {
-        content: "";
-        width: 7px;
-        height: 7px;
-        flex: 0 0 7px;
-        border-right: 1.5px solid currentColor;
-        border-bottom: 1.5px solid currentColor;
-        transform: rotate(45deg) translateY(-2px);
+        content: "⌄";
+        display: grid;
+        width: 24px;
+        height: 24px;
+        flex: 0 0 24px;
+        place-items: center;
+        border: 1px solid var(--line);
+        border-radius: 50%;
+        font-size: 16px;
+        line-height: 1;
       }
       #card details.card-sec[open] > summary { margin-bottom: 8px; }
-      #card details.card-sec[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
+      #card details.card-sec[open] > summary::after { content: "⌃"; }
       .card-sec h4 {
         margin: 0 0 6px;
         font-size: 11px;
@@ -3049,6 +3052,7 @@
           if (conflict) {
             const risk = document.createElement("details");
             risk.className = "card-sec";
+            risk.open = true;
             risk.innerHTML = `
               <summary>Community & Conflict Outlook</summary>
               <div class="card-metrics">
