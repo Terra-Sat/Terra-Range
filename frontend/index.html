@@ -2237,6 +2237,7 @@
               },
             });
           });
+          addBoundaryHighlightLayers(map);
           map.addLayer({
             id: "population-fill",
             type: "fill",
@@ -2270,7 +2271,10 @@
             if (hit && S.feats[lid][hit.id]) popup.setLngLat(e.lngLat).setText(S.feats[lid][hit.id].n.name).addTo(map);
             else popup.remove();
           });
-          map.on("mouseout", () => popup.remove());
+          map.on("mouseout", () => {
+            popup.remove();
+            setHover(null);
+          });
           map.on("click", (e) => {
             if (waterHit(e.point)) return;
             const hit = map.queryRenderedFeatures(e.point, { layers: boundaryHitLayers() })[0];
@@ -2435,6 +2439,7 @@
                   "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0.12, 0.72],
                 },
               }, "wards-line");
+              addBoundaryHighlightLayers(compareMap);
               applyBasemapTo(compareMap, activeBasemap || resolveBasemap());
               compareMapReady = true;
               addComparisonWaterPointsLayer();
@@ -2478,10 +2483,50 @@
         if (id != null && mapReady) map.setFeatureState({ source: S.level, id }, { hover: true });
         if (id != null && compareMapReady) compareMap.setFeatureState({ source: S.level, id }, { hover: true });
       }
+      function addBoundaryHighlightLayers(target) {
+        LV.forEach((layer) => {
+          const selected = ["boolean", ["feature-state", "sel"], false];
+          const hovered = ["boolean", ["feature-state", "hover"], false];
+          target.addLayer({
+            id: layer.id + "-highlight-halo",
+            type: "line",
+            source: layer.id,
+            paint: {
+              "line-color": "#f8fafc",
+              "line-width": ["case", selected, 5, hovered, 3.8, 0],
+              "line-opacity": ["case", selected, 0.98, hovered, 0.92, 0],
+            },
+          });
+          target.addLayer({
+            id: layer.id + "-highlight-core",
+            type: "line",
+            source: layer.id,
+            paint: {
+              "line-color": "#17212b",
+              "line-width": ["case", selected, 2.5, hovered, 1.6, 0],
+              "line-opacity": ["case", selected, 0.95, hovered, 0.85, 0],
+            },
+          });
+        });
+      }
+      function styleBoundaryLines(target) {
+        const activeIndex = idx(S.level);
+        const contextId = LV[activeIndex - 1]?.id;
+        LV.forEach((layer, index) => {
+          const role = index === activeIndex ? "active" : index === activeIndex - 1 ? "context" : "off";
+          target.setPaintProperty(layer.id + "-line", "line-color", role === "context" ? "#87939e" : "#334155");
+          target.setPaintProperty(layer.id + "-line", "line-opacity", role === "active" ? 0.85 : role === "context" ? 0.48 : 0);
+          target.setPaintProperty(layer.id + "-line", "line-width", role === "active" ? 1.2 : role === "context" ? 0.8 : 0.5);
+        });
+        const activeLineId = S.level + "-line";
+        const contextLineId = contextId && contextId + "-line";
+        if (contextLineId && target.getLayer(contextLineId) && target.getLayer(activeLineId)) {
+          target.moveLayer(contextLineId, activeLineId);
+        }
+      }
       /* Base styling by level role; paintIndicator() then overlays indicator colours when one is selected. */
       function restyle() {
         if (!mapReady) return;
-        const st = ["boolean", ["feature-state", "sel"], false];
         LV.forEach((l) => {
           const role = l.id === S.level ? "active" : idx(l.id) === idx(S.level) - 1 ? "context" : "off";
           map.setPaintProperty(
@@ -2489,21 +2534,11 @@
             "fill-opacity",
             role !== "active"
               ? 0
-              : [
-                  "case",
-                  st, 0.6,
-                  ["boolean", ["feature-state", "hover"], false], 0.5,
-                  ["boolean", ["feature-state", "dim"], false], 0.05,
-                  0.3,
-                ],
-          );
-          map.setPaintProperty(l.id + "-line", "line-opacity", role === "active" ? 0.95 : role === "context" ? 0.85 : 0);
-          map.setPaintProperty(
-            l.id + "-line",
-            "line-width",
-            role === "active" ? ["case", st, 3.5, 1.4] : role === "context" ? 3 : 0.5,
+              : ["case", ["boolean", ["feature-state", "dim"], false], 0.05, 0.3],
           );
         });
+        styleBoundaryLines(map);
+        if (compareMapReady) styleBoundaryLines(compareMap);
         paintIndicator();
       }
       function applyScope() {
@@ -3276,17 +3311,8 @@
         map.setPaintProperty("wards-fill", "fill-color", riskExpr);
         map.setPaintProperty("wards-fill", "fill-opacity", [
           "case",
-          ["boolean", ["feature-state", "sel"], false], 0.78,
-          ["boolean", ["feature-state", "hover"], false], 0.76,
-          ["boolean", ["feature-state", "dim"], false], 0.12,
-          0.68,
-        ]);
-        map.setPaintProperty("wards-line", "line-color", "#263238");
-        map.setPaintProperty("wards-line", "line-width", [
-          "case",
-          ["boolean", ["feature-state", "sel"], false], 2.2,
-          ["boolean", ["feature-state", "hover"], false], 1.8,
-          1.2,
+          ["boolean", ["feature-state", "dim"], false], 0.15,
+          1,
         ]);
       }
 
@@ -3458,10 +3484,6 @@
           target.setPaintProperty(layer.id + "-fill", "fill-opacity", active
             ? ["case", ["boolean", ["feature-state", "dim"], false], 0.15, 1]
             : 0);
-          target.setPaintProperty(layer.id + "-line", "line-opacity", active ? 0.95 : layer.id === LV[idx(S.level) - 1]?.id ? 0.85 : 0);
-          target.setPaintProperty(layer.id + "-line", "line-width", active
-            ? ["case", ["boolean", ["feature-state", "sel"], false], 3.5, ["boolean", ["feature-state", "hover"], false], 2.5, 1.4]
-            : layer.id === LV[idx(S.level) - 1]?.id ? 3 : 0.5);
         });
         S.feats[S.level].forEach((feature) => {
           const value = data.rows.get(feature.n.code)?.values[id];
@@ -3473,6 +3495,8 @@
       }
       function paintIndicator() {
         if (!mapReady || !dataReady) return;
+        styleBoundaryLines(map);
+        if (compareMapReady) styleBoundaryLines(compareMap);
         const data = mapDataForCurrentView();
         if (S.mapMode === "single") updateComparisonLayout([]);
         const wantedOverlayIds = S.mapMode === "overlay"
@@ -3878,6 +3902,33 @@
           return `M${points.map((point) => `${point.x.toFixed(2)},${point.y.toFixed(2)}`).join("L")}Z`;
         })).join("");
       }
+      function svgContextOutlineMarkup(targetMap) {
+        const context = LV[idx(S.level) - 1];
+        if (!context) return "";
+        return visible(context.id).map((feature) => {
+          const path = svgPathForGeometry(feature.geometry, targetMap);
+          return path
+            ? `<path d="${path}" fill="none" stroke="#87939e" stroke-opacity="0.48" stroke-width="0.8"/>`
+            : "";
+        }).join("");
+      }
+      function svgInteractionHighlightMarkup(features, targetMap) {
+        const selected = S.sel?.level === S.level ? S.feats[S.sel.level]?.[S.sel.id] : null;
+        const hovered = S.hover?.level === S.level ? S.feats[S.hover.level]?.[S.hover.id] : null;
+        const selectedCode = selected?.n.code;
+        const hoveredCode = hovered?.n.code;
+        return features.map((feature) => {
+          const selectedFeature = selectedCode != null && feature.properties.code === selectedCode;
+          const hoveredFeature = !selectedFeature && hoveredCode != null && feature.properties.code === hoveredCode;
+          if (!selectedFeature && !hoveredFeature) return "";
+          const path = svgPathForGeometry(feature.geometry, targetMap);
+          const haloWidth = selectedFeature ? 5 : 3.8;
+          const coreWidth = selectedFeature ? 2.5 : 1.6;
+          const haloOpacity = selectedFeature ? 0.98 : 0.92;
+          const coreOpacity = selectedFeature ? 0.95 : 0.85;
+          return `<path d="${path}" fill="none" stroke="#f8fafc" stroke-opacity="${haloOpacity}" stroke-width="${haloWidth}"/><path d="${path}" fill="none" stroke="#17212b" stroke-opacity="${coreOpacity}" stroke-width="${coreWidth}"/>`;
+        }).join("");
+      }
       function svgMapBlob(payload) {
         const split = S.mapMode === "overlay" && payload.data.ids.length === 2 && compareMapReady;
         const mapwrap = $("mapwrap");
@@ -3905,20 +3956,25 @@
               : X.ind ? IND[X.ind].label : "Administrative boundaries";
         const subtitle = `${S.level} · ${payload.data.activePeriod || "period unavailable"}`;
         const features = payload.collection.features;
-        let paths = "", outlines = "";
+        let paths = "", contextOutlines = "", outlines = "", interactionOutlines = "";
         if (split) {
-          let leftPaths = "", rightPaths = "";
+          let leftPaths = "", rightPaths = "", leftOutlines = "", rightOutlines = "";
           features.forEach((feature) => {
             const leftPath = svgPathForGeometry(feature.geometry, map);
             const rightPath = svgPathForGeometry(feature.geometry, compareMap);
             if (leftPath) {
-              leftPaths += `<path d="${leftPath}" fill="${colorAt(payload.data.ids[0], feature.properties[payload.data.ids[0]])}" fill-rule="evenodd"/><path d="${leftPath}" fill="none" stroke="${dark ? "#1f2933" : "#334155"}" stroke-width="0.8"/>`;
+              leftPaths += `<path d="${leftPath}" fill="${colorAt(payload.data.ids[0], feature.properties[payload.data.ids[0]])}" fill-rule="evenodd"/>`;
+              leftOutlines += `<path d="${leftPath}" fill="none" stroke="${dark ? "#1f2933" : "#334155"}" stroke-width="1.2"/>`;
             }
             if (rightPath) {
-              rightPaths += `<path d="${rightPath}" fill="${colorAt(payload.data.ids[1], feature.properties[payload.data.ids[1]])}" fill-rule="evenodd"/><path d="${rightPath}" fill="none" stroke="${dark ? "#1f2933" : "#334155"}" stroke-width="0.8"/>`;
+              rightPaths += `<path d="${rightPath}" fill="${colorAt(payload.data.ids[1], feature.properties[payload.data.ids[1]])}" fill-rule="evenodd"/>`;
+              rightOutlines += `<path d="${rightPath}" fill="none" stroke="${dark ? "#1f2933" : "#334155"}" stroke-width="1.2"/>`;
             }
           });
           paths = `<g transform="scale(${paneScale})">${leftPaths}</g><g transform="translate(${paneWidth} 0) scale(${paneScale})">${rightPaths}</g>`;
+          contextOutlines = `<g transform="scale(${paneScale})">${svgContextOutlineMarkup(map)}</g><g transform="translate(${paneWidth} 0) scale(${paneScale})">${svgContextOutlineMarkup(compareMap)}</g>`;
+          outlines = `<g transform="scale(${paneScale})">${leftOutlines}</g><g transform="translate(${paneWidth} 0) scale(${paneScale})">${rightOutlines}</g>`;
+          interactionOutlines = `<g transform="scale(${paneScale})">${svgInteractionHighlightMarkup(features, map)}</g><g transform="translate(${paneWidth} 0) scale(${paneScale})">${svgInteractionHighlightMarkup(features, compareMap)}</g>`;
         } else {
           features.forEach((feature) => {
             const path = svgPathForGeometry(feature.geometry, map);
@@ -3934,8 +3990,10 @@
                 ? colorFromStops(compositeStopsForPalette(), value)
                 : X.ind ? colorAt(X.ind, value) : "#64748b";
             paths += `<path d="${path}" fill="${color}" fill-rule="evenodd"/>`;
-            outlines += `<path d="${path}" fill="none" stroke="${dark ? "#1f2933" : "#334155"}" stroke-width="0.8"/>`;
+            outlines += `<path d="${path}" fill="none" stroke="${dark ? "#1f2933" : "#334155"}" stroke-width="1.2"/>`;
           });
+          contextOutlines = svgContextOutlineMarkup(map);
+          interactionOutlines = svgInteractionHighlightMarkup(features, map);
         }
         const overlayLabels = S.mapMode === "overlay" && !payload.data.conflict
           ? `Side-by-side comparison at 100% opacity: ${payload.data.ids.map((id) => IND[id].label).join(" · ")}`
@@ -3950,7 +4008,7 @@
           <text x="14" y="21" fill="${dark ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="16" font-weight="700">${esc(title)}</text>
           <text x="14" y="38" fill="${dark ? "#a3adb0" : "#52606d"}" font-family="sans-serif" font-size="11">${esc(subtitle)}</text>
           ${split ? `<text x="14" y="${header - 6}" fill="${dark ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="11" font-weight="700">${esc(IND[payload.data.ids[0]].label)}</text><text x="${paneWidth + 14}" y="${header - 6}" fill="${dark ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="11" font-weight="700">${esc(IND[payload.data.ids[1]].label)}</text>` : ""}
-          <g transform="translate(0 ${header})"><rect width="${width}" height="${mapHeight}" fill="${dark ? "#1a2022" : "#e9eee9"}"/>${paths}${outlines}<line x1="${paneWidth}" y1="0" x2="${paneWidth}" y2="${mapHeight}" stroke="${dark ? "#667177" : "#77838a"}" stroke-width="1"/></g>
+          <g transform="translate(0 ${header})"><rect width="${width}" height="${mapHeight}" fill="${dark ? "#1a2022" : "#e9eee9"}"/>${paths}${contextOutlines}${outlines}${interactionOutlines}<line x1="${paneWidth}" y1="0" x2="${paneWidth}" y2="${mapHeight}" stroke="${dark ? "#667177" : "#77838a"}" stroke-width="1"/></g>
           ${split
             ? svgLegendMarkup(entries.slice(0, 1), paneWidth, legendTop, dark, 0, "Left legend", period) + svgLegendMarkup(entries.slice(1, 2), paneWidth, legendTop, dark, paneWidth, "Right legend", period)
             : svgLegendMarkup(entries, width, legendTop, dark, 0, "Map legend", period)}
@@ -5031,9 +5089,12 @@
         src.updateImage({ url, coordinates: [[w,n],[e,n],[e,s],[w,s]] });
         map.setLayoutProperty(PIX_LYR, "visibility", "visible");
         map.moveLayer(PIX_LYR);  // keep raster under vector boundary lines
-        /* push boundary lines to top */
-        ["counties-line","constituencies-line","wards-line",
-         "counties-fill","constituencies-fill","wards-fill",
+        /* Keep boundary fills, outlines, and interaction highlights above the raster. */
+        ["counties-fill","constituencies-fill","wards-fill",
+         "counties-line","constituencies-line","wards-line",
+         "counties-highlight-halo","counties-highlight-core",
+         "constituencies-highlight-halo","constituencies-highlight-core",
+         "wards-highlight-halo","wards-highlight-core",
          "waterpoints","waterpoints-labels"]
           .filter(id => map.getLayer(id))
           .forEach(id => map.moveLayer(id));
