@@ -1,4 +1,4 @@
-"""GET /water/points/   GeoJSON for the whole region (filters: kind, ward, source, status)
+"""GET /water/points/   GeoJSON for in-scope water points (filters: kind, ward, source, status)
    GET /water/summary/?level=wards|constituencies|counties   counts per unit, to tailor info for WAOs"""
 from collections import defaultdict
 
@@ -6,6 +6,7 @@ from django.http import JsonResponse
 
 from .indicator_views import _ward_hierarchy, _ward_meta
 from .models import WaterPoint
+from .waterpoint_scope import is_in_scope_water_point
 
 
 def _status(p):
@@ -27,6 +28,8 @@ def points(request):
             qs = qs.filter(**{field: request.GET[key]})
     feats = []
     for p in qs.values("id", "name", "kind", "source", "lat", "lon", "ward_code", "reported_status", "verified_status", "verified_at"):
+        if not is_in_scope_water_point(p["kind"], p["lon"], p["lat"]):
+            continue
         st = _status(p)
         if request.GET.get("status") and st != request.GET["status"]:
             continue
@@ -45,7 +48,9 @@ def summary(request):
         info = hierarchy.get(code, {})
         county = info.get("county") or parent
         area[code if level == "wards" else (parent if level == "constituencies" else county)] += a
-    for p in _public().values("ward_code", "kind", "reported_status", "verified_status", "verified_at"):
+    for p in _public().values("ward_code", "kind", "lon", "lat", "reported_status", "verified_status", "verified_at"):
+        if not is_in_scope_water_point(p["kind"], p["lon"], p["lat"]):
+            continue
         info = hierarchy.get(p["ward_code"], {})
         parent = info.get("constituency") or meta.get(p["ward_code"], (None, 0))[0]
         county = info.get("county") or parent

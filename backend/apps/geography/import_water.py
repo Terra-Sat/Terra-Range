@@ -1,10 +1,11 @@
-"""Import water points for the whole region, then tag each with its ward.
+"""Import water points and tag each with its ward.
 
     python manage.py import_water --source osm
     python manage.py import_water --file data/raw/water/ken_waterpoints1.csv --name icpac-act --inspect
     python manage.py import_water --file data/raw/water/ken_waterpoints1.csv --name icpac-act \
         --id-col ID --name-col NAME --type-col TYPE [--status-col STATUS] [--lat-col Y --lon-col X]
 
+Well and borehole points outside Marsabit County are discarded.
 Re-imports update location/name/kind only; verification fields are never overwritten.
 """
 import csv
@@ -19,6 +20,7 @@ from shapely.geometry import shape
 
 from .models import WaterPoint
 from .views import _layers, _q
+from .waterpoint_scope import is_in_scope_water_point
 
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
 # Overpass rejects anonymous clients (HTTP 406): identify the app, ideally with a contact (TERRA_CONTACT env var).
@@ -145,14 +147,23 @@ class Command(BaseCommand):
             for _ in rows or []:
                 pass
             return
+        rows = list(rows)
+        scoped_rows = [
+            row for row in rows
+            if is_in_scope_water_point(row[4], row[2], row[1])
+        ]
+        discarded = len(rows) - len(scoped_rows)
         objs = [WaterPoint(source=name, source_id=sid[:80], name=nm[:160], kind=kd, lat=la, lon=lo,
                            reported_status=st, raw={k: v for k, v in (raw or {}).items() if isinstance(v, (str, int, float))})
-                for sid, la, lo, nm, kd, st, raw in rows]
+                for sid, la, lo, nm, kd, st, raw in scoped_rows]
         WaterPoint.objects.bulk_create(objs, batch_size=1000, update_conflicts=True,
                                        unique_fields=["source", "source_id"],
                                        update_fields=["name", "kind", "lat", "lon", "raw"])
         tagged = tag_wards()
         qs = WaterPoint.objects.filter(source=name)
-        self.stdout.write(f"{name}: {len(objs)} read, {qs.count()} stored, {qs.filter(ward_code__isnull=True).count()} outside the wards")
+        self.stdout.write(
+            f"{name}: {len(rows)} read, {len(objs)} retained, {discarded} out-of-area wells/boreholes discarded, "
+            f"{qs.count()} stored, {qs.filter(ward_code__isnull=True).count()} outside the wards"
+        )
         for k in sorted({x.kind for x in objs}):
             self.stdout.write(f"  {k}: {qs.filter(kind=k).count()}")

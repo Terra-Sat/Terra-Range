@@ -381,6 +381,8 @@ $$
 
 Species parameters ($r_s$, $I_s$, dry and wet season values) live in `config/species.yaml` with a cited source for each value. Seasonal sources (pans, shallow wells) enter $W_s$ only for months in which JRC seasonality indicates water presence.
 
+Wells and boreholes outside the Marsabit County ward boundary are treated as outliers: imports discard them, and map and analysis outputs exclude them.
+
 > Mapped distance is not actual access. It excludes land tenure, security constraints, queueing and functionality. The dashboard labels this indicator `Derived`, not `Verified`.
 
 **Water-point density and verification recency** are reported per ward alongside the access result:

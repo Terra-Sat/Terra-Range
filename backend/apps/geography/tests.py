@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import tempfile
 from io import StringIO
+from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import MagicMock, patch
 
@@ -13,7 +14,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 
 from . import indicator_views, water_views
 from .map_export_views import _parse_feature_collection, _raster_dimensions, geotiff_export
-from .models import WardIndicator
+from .models import WardIndicator, WaterPoint
 from .services import (
     PastureTrendPoint,
     WardPastureSummary,
@@ -24,8 +25,10 @@ from .views import (
     _build_monthly_series,
     _generate_trend_report,
     _report_factor_analysis,
+    _report_map_svg,
     trend_report_poc,
 )
+from .waterpoint_scope import _marsabit_boundary, is_in_scope_water_point
 
 
 class AggregationRegressionTests(SimpleTestCase):
@@ -65,6 +68,66 @@ class WaterPointViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["type"], "FeatureCollection")
         self.assertIn("features", response.json())
+
+    def test_out_of_county_wells_and_boreholes_are_excluded_from_points_api(self):
+        inside = _marsabit_boundary().representative_point()
+        included = WaterPoint.objects.create(
+            source="test", source_id="inside", kind="borehole", lat=inside.y, lon=inside.x
+        )
+        WaterPoint.objects.create(
+            source="test", source_id="outside", kind="well", lat=0, lon=0
+        )
+
+        response = self.client.get("/water/points/")
+
+        self.assertEqual([feature["properties"]["id"] for feature in response.json()["features"]], [included.id])
+
+    def test_out_of_county_wells_are_excluded_from_water_summary(self):
+        inside = _marsabit_boundary().representative_point()
+        WaterPoint.objects.create(
+            source="test", source_id="inside", kind="well", lat=inside.y, lon=inside.x, ward_code="W1"
+        )
+        WaterPoint.objects.create(
+            source="test", source_id="outside", kind="well", lat=0, lon=0, ward_code="W1"
+        )
+        with patch("apps.geography.water_views._ward_meta", return_value={"W1": ("C1", 10.0)}), \
+             patch("apps.geography.water_views._ward_hierarchy", return_value={"W1": {"constituency": "C1", "county": "M1"}}):
+            response = self.client.get("/water/summary/")
+
+        self.assertEqual(response.json()["rows"][0]["total"], 1)
+
+    def test_only_wells_and_boreholes_are_scoped_to_marsabit(self):
+        inside = _marsabit_boundary().representative_point()
+
+        self.assertTrue(is_in_scope_water_point("well", inside.x, inside.y))
+        self.assertFalse(is_in_scope_water_point("borehole", 0, 0))
+        self.assertTrue(is_in_scope_water_point("spring", 0, 0))
+
+    def test_open_data_ingestion_discards_out_of_county_boreholes(self):
+        from .management.commands.ingest_open_data import load_icpac_water
+
+        inside = _marsabit_boundary().representative_point()
+        features = [
+            {
+                "id": "inside",
+                "geometry": {"type": "Point", "coordinates": [inside.x, inside.y]},
+                "properties": {"DNPTTYPETX": "borehole"},
+            },
+            {
+                "id": "outside",
+                "geometry": {"type": "Point", "coordinates": [0, 0]},
+                "properties": {"DNPTTYPETX": "borehole"},
+            },
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/points.geojson"
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump({"features": features}, file)
+            with patch("apps.geography.management.commands.ingest_open_data.WaterPoint.objects.bulk_create") as bulk_create:
+                result = load_icpac_water(Path(path), lambda _: None)
+
+        self.assertEqual(result, 1)
+        self.assertEqual([point.source_id for point in bulk_create.call_args.args[0]], ["inside"])
 
     def test_import_water_command_is_registered(self):
         out = StringIO()
@@ -285,6 +348,43 @@ class OpenRouterReportTests(SimpleTestCase):
         self.assertLess(urlopen.call_args.kwargs["timeout"], 30)
         self.assertIn("TimeoutError", logs.output[0])
         self.assertIsNotNone(logs.records[0].exc_info)
+
+
+class TrendReportMapScopeTests(SimpleTestCase):
+    def test_selected_ward_map_contains_only_the_selected_boundary(self):
+        selected_geometry = {
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+        }
+        other_geometry = {
+            "type": "Polygon",
+            "coordinates": [[[2, 0], [3, 0], [3, 1], [2, 1], [2, 0]]],
+        }
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [
+            ("W1", "Selected Ward", json.dumps(selected_geometry)),
+            ("W2", "Other Ward", json.dumps(other_geometry)),
+        ]
+        cursor_context = MagicMock()
+        cursor_context.__enter__.return_value = cursor
+        connection_mock = MagicMock()
+        connection_mock.cursor.return_value = cursor_context
+        query = MagicMock()
+        query.filter.return_value = query
+        query.order_by.return_value.values.return_value = [
+            {"ward_code": "W1", "value": 42.0, "period_start": date(2026, 1, 1)},
+        ]
+
+        with patch("apps.geography.views._layers", return_value={"wards": {"table": "wards"}}), \
+             patch("apps.geography.views._layer_columns", return_value=("geom", "code", "name", None)), \
+             patch("apps.geography.views.connection", connection_mock), \
+             patch("apps.geography.views.WardIndicator.objects.filter", return_value=query):
+            svg = _report_map_svg("ndvi", "W1", None)
+
+        self.assertIn("Selected Ward", svg)
+        self.assertNotIn("Other Ward", svg)
+        self.assertEqual(svg.count("<polygon"), 1)
+        query.filter.assert_called_once_with(ward_code="W1")
 
 
 class TrendReportContractTests(TestCase):

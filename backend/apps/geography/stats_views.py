@@ -8,6 +8,7 @@ from django.http import JsonResponse
 
 from .indicator_views import _ward_hierarchy, _ward_meta
 from .models import IngestRun, WardIndicator, WardStat, WaterPoint
+from .waterpoint_scope import is_in_scope_water_point
 
 
 def stats(request):
@@ -45,11 +46,20 @@ def data_quality(request):
         a, ok = q.aggregate(lo=Min("period_start"), hi=Max("period_start")), q.filter(value__isnull=False)
         inds.append({"indicator": ind, "rows": q.count(), "non_null": ok.count(), "first": a["lo"], "last": a["hi"],
                      "last_with_data": ok.aggregate(m=Max("period_start"))["m"]})
-    wp = WaterPoint.objects.filter(ward_code__isnull=False)
+    wp = [
+        point
+        for point in WaterPoint.objects.filter(ward_code__isnull=False).values(
+            "kind", "lon", "lat", "season", "verified_status"
+        )
+        if is_in_scope_water_point(point["kind"], point["lon"], point["lat"])
+    ]
     runs = list(IngestRun.objects.order_by("-started_at").values("command", "status", "started_at", "finished_at", "rows_written", "notes")[:10])
     return JsonResponse({"indicators": inds,
-                         "water_points": {"in_wards": wp.count(), "with_seasonality": wp.filter(season__isnull=False).count(),
-                                          "verified": wp.filter(verified_status__startswith="verified").count()},
+                         "water_points": {
+                             "in_wards": len(wp),
+                             "with_seasonality": sum(point["season"] is not None for point in wp),
+                             "verified": sum(point["verified_status"].startswith("verified") for point in wp),
+                         },
                          "runs": runs})
 
 

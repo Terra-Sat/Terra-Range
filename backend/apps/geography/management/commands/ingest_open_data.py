@@ -45,6 +45,7 @@ from django.utils import timezone
 
 from ...models import ClimateIndex, IngestRun, WardIndicator, WardStat, WaterPoint
 from ...views import _layers, _q
+from ...waterpoint_scope import is_in_scope_water_point
 
 # --------------------------------------------------------------------------- constants
 METH = "1.0"
@@ -342,6 +343,7 @@ def load_icpac_water(path: Path, log) -> int:
     data = json.load(path.open(encoding="utf-8"))
     feats = data.get("features", [])
     objs = []
+    discarded = 0
     for f in feats:
         geom = f.get("geometry") or {}
         coords = geom.get("coordinates")
@@ -350,13 +352,18 @@ def load_icpac_water(path: Path, log) -> int:
         props = f.get("properties") or {}
         sid = str(f.get("id") or props.get("DNPOINT_ID") or "")
         desc = str(props.get("DNPTTYPETX") or "")
+        kind = kind_of(desc)
+        lon, lat = float(coords[0]), float(coords[1])
+        if not is_in_scope_water_point(kind, lon, lat):
+            discarded += 1
+            continue
         objs.append(WaterPoint(
             source="icpac-act",
             source_id=sid,
             name=desc[:160],
-            kind=kind_of(desc),
-            lat=float(coords[1]),
-            lon=float(coords[0]),
+            kind=kind,
+            lat=lat,
+            lon=lon,
             reported_status="unknown",
             raw=props,
         ))
@@ -366,13 +373,14 @@ def load_icpac_water(path: Path, log) -> int:
             unique_fields=["source", "source_id"],
             update_fields=["lat", "lon", "kind", "raw"],
         )
-    log(f"  icpac_water: {len(objs)} water points")
+    log(f"  icpac_water: {len(objs)} retained, {discarded} out-of-area wells/boreholes discarded")
     return len(objs)
 
 
 def load_wpdx(path: Path, log) -> int:
     """static/wpdx_marsabit_area.csv → WaterPoint rows"""
     objs = []
+    discarded = 0
     with path.open(newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             la = _safe_float(r.get("lat_deg"))
@@ -381,11 +389,15 @@ def load_wpdx(path: Path, log) -> int:
                 continue
             sid = str(r.get("row_id") or "")
             kind_txt = f"{r.get('water_source', '')} {r.get('water_tech', '')}"
+            kind = kind_of(kind_txt)
+            if not is_in_scope_water_point(kind, lo, la):
+                discarded += 1
+                continue
             objs.append(WaterPoint(
                 source="wpdx",
                 source_id=sid,
                 name=(r.get("water_source") or "")[:160],
-                kind=kind_of(kind_txt),
+                kind=kind,
                 lat=la,
                 lon=lo,
                 reported_status=status_of(r.get("status_id")),
@@ -397,7 +409,7 @@ def load_wpdx(path: Path, log) -> int:
             unique_fields=["source", "source_id"],
             update_fields=["lat", "lon", "kind", "reported_status", "raw"],
         )
-    log(f"  wpdx: {len(objs)} water points")
+    log(f"  wpdx: {len(objs)} retained, {discarded} out-of-area wells/boreholes discarded")
     return len(objs)
 
 

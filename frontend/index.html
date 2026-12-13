@@ -1252,6 +1252,8 @@
       #pixPeriodSel { margin-bottom: 6px; }
       #pixOpacityWrap { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
       #pixOpacityWrap input { flex: 1; }
+      #boundaryOpacityWrap { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; font-size: 12px; color: var(--muted); }
+      #boundaryOpacityWrap input { flex: 1; min-width: 0; }
       #pixLegend {
         margin: 4px 0 2px;
         border-radius: 4px;
@@ -1329,6 +1331,11 @@
           <select id="fWard"></select>
           <label for="bmSel">Basemap</label>
           <select id="bmSel"></select>
+          <div id="boundaryOpacityWrap">
+            <label for="boundaryOpacity">Boundary fill opacity</label>
+            <input type="range" id="boundaryOpacity" min="0" max="100" value="45" aria-label="Boundary fill opacity">
+            <span id="boundaryOpacityVal">45%</span>
+          </div>
           <div id="note" role="status" hidden></div>
         </div>
         <div class="unit-browser">
@@ -1670,6 +1677,7 @@
         dataSource: CFG.source,
         mapMode: "single",
         mapPalette: "standard",
+        boundaryFillOpacity: 0.45,
         mapIndicators: ["vci3"],
         mapWeights: {},
         mapWeightMode: "equal",
@@ -1726,6 +1734,26 @@
         return { label: "Critical", className: "report-status-critical" };
       }
 
+      function selectedReportWard() {
+        if (S.sel?.level !== "wards") return null;
+        return S.feats.wards?.[S.sel.id] || null;
+      }
+
+      function reportWardLabel(code) {
+        if (!code) return "All wards";
+        const ward = S.feats.wards?.find((feature) => feature.n.code === code);
+        return ward ? `${ward.n.name} (${code})` : code;
+      }
+
+      function syncReportWardSelection() {
+        const field = $("reportWard");
+        if (!field) return;
+        const ward = selectedReportWard();
+        field.value = ward?.n.code || "";
+        field.readOnly = !!ward;
+        field.placeholder = ward ? `${ward.n.name} selected` : "Optional ward code";
+      }
+
       function formatReportSummary(body) {
         const series = Array.isArray(body?.series) ? body.series : [];
         const forecast = Array.isArray(body?.forecast?.next_3_months) ? body.forecast.next_3_months : [];
@@ -1737,7 +1765,7 @@
         const status = getReportStatus(score, body?.indicator);
         const factors = body?.factor_analysis || null;
         const title = body?.indicator === "pasture_health" ? "Pasture Health Report" : "Trend Report";
-        const ward = body?.ward_code ? body.ward_code : "All wards";
+        const ward = body?.ward_code ? (body.ward_name || reportWardLabel(body.ward_code)) : "All wards";
         const trendText = delta == null ? "n/a" : `${delta >= 0 ? "+" : ""}${delta.toFixed(1)}`;
         const outlookText = forecastAvg == null ? "n/a" : `${forecastAvg.toFixed(1)} next 3 mo`;
         const conflictText = factors ? `${factors.worsening_count || 0} weakening` : "n/a";
@@ -1882,13 +1910,14 @@
 
       async function generateTrendReport() {
         const indicator = $("reportIndicator").value || "ndvi";
-        const wardCode = $("reportWard").value || "";
+        const wardCode = selectedReportWard()?.n.code || $("reportWard").value.trim();
+        const wardLabel = reportWardLabel(wardCode);
         const model = $("reportModel").value || "openai/gpt-oss-20b";
         const prompt = $("reportPrompt").value || "Summarise the trend and forecast.";
         const end = new Date();
         const start = new Date(end.getFullYear(), end.getMonth() - 11, 1);
 
-        $("reportChatStatus").textContent = `Generating ${indicator.toUpperCase()} report with ${model}...`;
+        $("reportChatStatus").textContent = `Generating ${indicator.toUpperCase()} report for ${wardLabel} with ${model}...`;
         window.__terraManagementReport = "";
         window.__terraFactorAnalysis = null;
         $("reportMarkdown").innerHTML = "";
@@ -1976,7 +2005,9 @@
           }
 
           const indicator = ($("reportIndicator")?.value || "Pasture Health").toUpperCase();
-          const wardValue = $("reportWard")?.value || "All wards";
+          const generatedWard = document.querySelector(".report-banner-meta")?.textContent
+            ?.replace(/^Ward:\s*/, "").trim();
+          const wardValue = generatedWard || reportWardLabel($("reportWard")?.value.trim());
           const generatedAt = new Date().toLocaleString();
 
           const summaryNode = document.querySelector(".report-banner");
@@ -2181,6 +2212,7 @@
       const isDark = () => root.dataset.theme === "dark";
       const safeGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
       const safeSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+      const fillOpacity = (opacity) => opacity * S.boundaryFillOpacity;
       const esc = (s) =>
         String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -2244,6 +2276,26 @@
           .map((s) => `<div class="water-stat"><strong>${s.value}</strong><span>${s.label}</span></div>`)
           .join("");
       }
+      function waterPointsInScope() {
+        let wardCodes = null;
+        if (S.sel?.level === "wards") {
+          const ward = S.feats.wards[S.sel.id];
+          wardCodes = new Set(ward ? [ward.n.code] : []);
+        } else {
+          const selectedConstituency = S.sel?.level === "constituencies"
+            ? S.feats.constituencies[S.sel.id]?.n.code
+            : S.constFocus;
+          if (selectedConstituency) {
+            wardCodes = new Set(
+              (S.feats.wards || []).filter((f) => f.n.parent === selectedConstituency).map((f) => f.n.code),
+            );
+          } else if (S.sel?.level === "counties") {
+            wardCodes = new Set((S.feats.wards || []).map((f) => f.n.code));
+          }
+        }
+        if (!wardCodes) return S.water;
+        return S.water.filter((feature) => wardCodes.has(String(feature.properties?.ward || "")));
+      }
       async function loadWaterPoints() {
         try {
           const feats = asFeatures(await getJSON(CFG.waterApi));
@@ -2253,7 +2305,7 @@
           console.warn("Water points unavailable:", e);
           S.water = [];
         }
-        renderWaterSummary(S.water);
+        renderWaterSummary(waterPointsInScope());
         addWaterPointsLayer();
       }
       function setWaterPointsVisible(visible) {
@@ -2273,7 +2325,9 @@
 
       function addWaterPointsLayer() {
         if (!styleReady) return; /* the map 'load' handler calls this again once the style is ready */
-        const data = { type: "FeatureCollection", features: S.water };
+        const features = waterPointsInScope();
+        const data = { type: "FeatureCollection", features };
+        renderWaterSummary(features);
         if (map.getSource("waterpoints")) {
           map.getSource("waterpoints").setData(data);
           updateComparisonWaterPoints();
@@ -2407,8 +2461,9 @@
       const find = (level, code) => S.feats[level].find((f) => f.n.code === code);
       const parentOf = (level, f) => (idx(level) > 0 ? find(LV[idx(level) - 1].id, f.n.parent) : null);
 
-      /* Scope: which features of a level are inside the current constituency focus */
+      /* Scope: selected unit first, then an optional constituency focus. */
       function inScope(level, f) {
+        if (S.sel) return level === S.sel.level && f.id === S.sel.id;
         const c = S.constFocus;
         if (!c) return true;
         if (level === "wards") return f.n.parent === c;
@@ -2533,7 +2588,7 @@
             layout: { visibility: "none" },
             paint: {
               "fill-color": "#d9d9d9",
-              "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0.12, 0.72],
+              "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(0.72)],
             },
           }, "wards-line");
           addWaterPointsLayer(); /* water may already have arrived; otherwise loadWaterPoints() adds it */
@@ -2624,7 +2679,7 @@
         if (!compareMapReady) return;
         compareMap.addSource("waterpoints", {
           type: "geojson",
-          data: { type: "FeatureCollection", features: S.water },
+          data: { type: "FeatureCollection", features: waterPointsInScope() },
         });
         compareMap.addLayer({
           id: "waterpoints",
@@ -2665,7 +2720,7 @@
       function updateComparisonWaterPoints() {
         if (!compareMapReady) return;
         const source = compareMap.getSource("waterpoints");
-        if (source) source.setData({ type: "FeatureCollection", features: S.water });
+        if (source) source.setData({ type: "FeatureCollection", features: waterPointsInScope() });
         else addComparisonWaterPointsLayer();
       }
       function ensureComparisonMap() {
@@ -2729,7 +2784,7 @@
                 layout: { visibility: "none" },
                 paint: {
                   "fill-color": "#d9d9d9",
-                  "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0.12, 0.72],
+                  "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(0.72)],
                 },
               }, "wards-line");
               addBoundaryHighlightLayers(compareMap);
@@ -2808,7 +2863,11 @@
         LV.forEach((layer, index) => {
           const role = index === activeIndex ? "active" : index === activeIndex - 1 ? "context" : "off";
           target.setPaintProperty(layer.id + "-line", "line-color", role === "context" ? "#87939e" : "#334155");
-          target.setPaintProperty(layer.id + "-line", "line-opacity", role === "active" ? 0.85 : role === "context" ? 0.48 : 0);
+          target.setPaintProperty(layer.id + "-line", "line-opacity", [
+            "case",
+            ["boolean", ["feature-state", "dim"], false], 0,
+            role === "active" ? 0.85 : role === "context" ? 0.48 : 0,
+          ]);
           target.setPaintProperty(layer.id + "-line", "line-width", role === "active" ? 1.2 : role === "context" ? 0.8 : 0.5);
         });
         const activeLineId = S.level + "-line";
@@ -2827,7 +2886,7 @@
             "fill-opacity",
             role !== "active"
               ? 0
-              : ["case", ["boolean", ["feature-state", "dim"], false], 0.05, 0.3],
+              : ["case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(0.3)],
           );
         });
         styleBoundaryLines(map);
@@ -2843,6 +2902,7 @@
             if (compareMapReady) compareMap.setFeatureState({ source: l.id, id: f.id }, state);
           }),
         );
+        addWaterPointsLayer();
       }
       function fitBox(b) {
         if (!mapReady) return;
@@ -2884,16 +2944,20 @@
         if (S.sel && mapReady) map.setFeatureState({ source: S.sel.level, id: S.sel.id }, { sel: false });
         if (S.sel && compareMapReady) compareMap.setFeatureState({ source: S.sel.level, id: S.sel.id }, { sel: false });
         S.sel = null;
+        syncReportWardSelection();
         $("card").hidden = true;
       }
       function clearSel() {
         dropSel();
+        applyScope();
         trend();
         renderRangelandCondition();
       }
       function select(level, id) {
         dropSel();
         S.sel = { level, id };
+        syncReportWardSelection();
+        applyScope();
         if (mapReady) map.setFeatureState({ source: level, id }, { sel: true });
         if (compareMapReady) compareMap.setFeatureState({ source: level, id }, { sel: true });
         if (mapReady) fitBox(S.feats[level][id].n.bbox);
@@ -2905,7 +2969,6 @@
       function setConstFocus(code) {
         S.constFocus = code;
         clearSel();
-        applyScope();
         render();
         if (code) {
           const f = find("constituencies", code);
@@ -3608,7 +3671,11 @@
       function paintConflictLayer() {
         if (!mapReady || !S.conflictLayerVisible) {
           if (mapReady && map.getLayer("wards-fill")) {
-            map.setPaintProperty("wards-fill", "fill-opacity", 0.1);
+            map.setPaintProperty("wards-fill", "fill-opacity", [
+              "case",
+              ["boolean", ["feature-state", "dim"], false], 0,
+              fillOpacity(0.1),
+            ]);
           }
           return;
         }
@@ -3629,8 +3696,8 @@
         map.setPaintProperty("wards-fill", "fill-color", riskExpr);
         map.setPaintProperty("wards-fill", "fill-opacity", [
           "case",
-          ["boolean", ["feature-state", "dim"], false], 0.15,
-          1,
+          ["boolean", ["feature-state", "dim"], false], 0,
+          fillOpacity(1),
         ]);
       }
 
@@ -3800,7 +3867,7 @@
           const active = layer.id === S.level;
           target.setPaintProperty(layer.id + "-fill", "fill-color", active ? mapExpr(id) : layer.color);
           target.setPaintProperty(layer.id + "-fill", "fill-opacity", active
-            ? ["case", ["boolean", ["feature-state", "dim"], false], 0.15, 1]
+            ? ["case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(1)]
             : 0);
         });
         S.feats[S.level].forEach((feature) => {
@@ -3844,10 +3911,10 @@
               map.setPaintProperty(layerId, "fill-color", compositeExpr());
               map.setPaintProperty(layerId, "fill-opacity", [
                 "case",
-                ["boolean", ["feature-state", "sel"], false], 1,
-                ["boolean", ["feature-state", "hover"], false], 1,
-                ["boolean", ["feature-state", "dim"], false], 0.15,
-                1,
+                ["boolean", ["feature-state", "dim"], false], 0,
+                ["boolean", ["feature-state", "sel"], false], fillOpacity(1),
+                ["boolean", ["feature-state", "hover"], false], fillOpacity(1),
+                fillOpacity(1),
               ]);
             }
           } else {
@@ -3874,10 +3941,10 @@
         }
         map.setPaintProperty(S.level + "-fill", "fill-opacity", [
           "case",
-          ["boolean", ["feature-state", "sel"], false], 1,
-          ["boolean", ["feature-state", "hover"], false], 1,
-          ["boolean", ["feature-state", "dim"], false], 0.15,
-          1,
+          ["boolean", ["feature-state", "dim"], false], 0,
+          ["boolean", ["feature-state", "sel"], false], fillOpacity(1),
+          ["boolean", ["feature-state", "hover"], false], fillOpacity(1),
+          fillOpacity(1),
         ]);
         const v = valsAt(S.level, X.p);
         S.feats[S.level].forEach((f) => {
@@ -4597,6 +4664,9 @@
           "case", ["==", ["feature-state", "population"], null], "#d9d9d9",
           ["interpolate", ["linear"], ["feature-state", "population"], min, "#f4f1de", min + (max - min) * 0.5, "#e07a3f", max, "#7c1d2a"],
         ]);
+        map.setPaintProperty("population-fill", "fill-opacity", [
+          "case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(0.72),
+        ]);
         map.setLayoutProperty("population-fill", "visibility", S.populationVisible ? "visible" : "none");
         $("populationMin").textContent = vals.length ? `${Math.round(min).toLocaleString()} people` : "No values";
         $("populationMax").textContent = vals.length ? `${Math.round(max).toLocaleString()} people` : "";
@@ -5270,6 +5340,22 @@
           S.basemap = e.target.value;
           safeSet("basemap", S.basemap);
           applyBasemap();
+        };
+        const savedBoundaryOpacity = safeGet("boundaryFillOpacity");
+        const savedBoundaryOpacityValue = Number(savedBoundaryOpacity);
+        if (savedBoundaryOpacity !== null && Number.isFinite(savedBoundaryOpacityValue) &&
+            savedBoundaryOpacityValue >= 0 && savedBoundaryOpacityValue <= 100) {
+          S.boundaryFillOpacity = savedBoundaryOpacityValue / 100;
+        }
+        $("boundaryOpacity").value = String(Math.round(S.boundaryFillOpacity * 100));
+        $("boundaryOpacityVal").textContent = `${$("boundaryOpacity").value}%`;
+        $("boundaryOpacity").oninput = (e) => {
+          const value = Number(e.target.value);
+          S.boundaryFillOpacity = value / 100;
+          $("boundaryOpacityVal").textContent = `${value}%`;
+          safeSet("boundaryFillOpacity", value);
+          restyle();
+          if (S.populationVisible) applyPopulationLayer();
         };
 
         $("seg").onclick = (e) => {

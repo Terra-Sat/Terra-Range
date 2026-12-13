@@ -23,6 +23,7 @@ from django.db.models import Max
 from django.utils import timezone
 
 from .models import IngestRun, WardIndicator, WardStat, WaterPoint
+from .waterpoint_scope import is_in_scope_water_point
 from .views import _layers, _q
 from .indicator_logic import MIN_VALID, derive, save
 
@@ -123,7 +124,13 @@ def rain_rows(feats):
 
 # ---------------- static stats and point seasonality ----------------
 def points_fc(ee):
-    pts = list(WaterPoint.objects.filter(ward_code__isnull=False).values_list("id", "lat", "lon"))
+    pts = [
+        (point_id, lat, lon)
+        for point_id, lat, lon, kind in WaterPoint.objects.filter(
+            ward_code__isnull=False
+        ).values_list("id", "lat", "lon", "kind")
+        if is_in_scope_water_point(kind, lon, lat)
+    ]
     fc = ee.FeatureCollection([ee.Feature(ee.Geometry.Point([lo, la]), {"id": i}) for i, la, lo in pts]) if pts else None
     return pts, fc
 

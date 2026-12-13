@@ -25,6 +25,7 @@ from django.http import Http404, JsonResponse
 
 from .models import ClimateIndex, SeasonalOutlook, WardIndicator, WardStat, WaterPoint
 from .services import OPENROUTER_TIMEOUT_SECONDS, build_pasture_health_series
+from .waterpoint_scope import is_in_scope_water_point
 
 logger = logging.getLogger(__name__)
 
@@ -396,8 +397,13 @@ def _report_factor_analysis(ward_code, start_date, end_date, selected_indicator,
     mapped = WaterPoint.objects.all()
     if ward_code:
         mapped = mapped.filter(ward_code=ward_code)
-    point_count = mapped.count()
-    verified_count = mapped.filter(verified_status__startswith="verified").count()
+    scoped_points = [
+        point
+        for point in mapped.values("kind", "lon", "lat", "verified_status")
+        if is_in_scope_water_point(point["kind"], point["lon"], point["lat"])
+    ]
+    point_count = len(scoped_points)
+    verified_count = sum(point["verified_status"].startswith("verified") for point in scoped_points)
     if point_count:
         observations.append({"id": "water_points", "factor": "Mapped water points", "value": point_count,
                             "units": "points", "period": "latest inventory", "change": None,
@@ -593,9 +599,13 @@ def _report_map_svg(indicator, ward_code, end_date):
     with connection.cursor() as cursor:
         cursor.execute(f"SELECT {_q(code_col)}::text, {_q(name_col)}::text, ST_AsGeoJSON(ST_Transform({_q(geom_col)}, 4326)) FROM public.{_q(cfg['table'])} WHERE {_q(geom_col)} IS NOT NULL")
         boundaries = [(code, name, json.loads(geom)) for code, name, geom in cursor.fetchall() if geom]
+    if ward_code:
+        boundaries = [boundary for boundary in boundaries if boundary[0] == ward_code]
     if not boundaries:
         return ""
     query = WardIndicator.objects.filter(indicator=map_indicator, value__isnull=False)
+    if ward_code:
+        query = query.filter(ward_code=ward_code)
     if end_date:
         query = query.filter(period_start__lte=end_date)
     values = {}
@@ -630,7 +640,10 @@ def _report_map_svg(indicator, ward_code, end_date):
         if geom.get("type") == "MultiPolygon":
             return [poly[0] for poly in geom.get("coordinates", []) if poly]
         return []
-    title = f"{map_indicator.upper()} by ward" + (f" · focus {ward_code}" if ward_code else " · Marsabit")
+    title = (
+        f"{map_indicator.upper()} · {boundaries[0][1]} ({ward_code})"
+        if ward_code else f"{map_indicator.upper()} by ward · Marsabit"
+    )
     chunks = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><rect width="100%" height="100%" fill="#f8fafc"/><text x="18" y="24" font-size="17" font-weight="700" fill="#17324d">{html.escape(title)}</text>']
     for code, name, geometry in boundaries:
         value = values.get(code, (None, None))[0]
@@ -917,6 +930,14 @@ def trend_report_poc(request):
         same_month_history = _same_month_history(series, latest_month) if latest_month else []
 
         stage = "response_serialization"
+        if ward_code:
+            map_note = "Map shows only the selected ward using latest values through the report end date."
+            if indicator_key == "pasture_health":
+                map_note = "Map shows only the selected ward using its VCI3 component and latest values through the report end date."
+        elif indicator_key == "pasture_health":
+            map_note = "Pasture Health is mapped using its VCI3 component; the map shows latest ward values."
+        else:
+            map_note = "Map shows latest available ward values through the report end date."
         return JsonResponse({
         "indicator": indicator_key,
         "ward_code": ward_code,
@@ -935,7 +956,7 @@ def trend_report_poc(request):
         "factor_analysis": analysis,
         "map": {"svg": map_svg, "svg_data_uri": _report_svg_uri(map_svg),
                 "indicator": "vci3" if indicator_key == "pasture_health" else indicator_key,
-                "note": "Pasture Health is mapped using its VCI3 component; the map shows latest ward values." if indicator_key == "pasture_health" else "Map shows latest available ward values through the report end date."},
+                "note": map_note},
         "heatmap": {"svg": heatmap_svg, "svg_data_uri": _report_svg_uri(heatmap_svg),
                     "note": "Each factor is scaled within its own observed range; colours are not a shared risk score."},
         "community_conflict_outlook": None,

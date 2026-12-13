@@ -118,8 +118,8 @@ class Api(TestCase):
                         ("W2", "pop_2020", 3000.0), ("W1", "pop_within_5km_water", 500.0), ("W2", "pop_within_5km_water", 600.0),
                         ("W1", "water_seasonal_km2", 10.0), ("W2", "water_seasonal_km2", 30.0)):
             WardStat.objects.create(ward_code=c, stat=s, value=v, source="t")
-        WaterPoint.objects.create(source="t", source_id="a", lat=1, lon=1, ward_code="W1", kind="borehole", season=[80] * 6 + [10] * 6)
-        WaterPoint.objects.create(source="t", source_id="b", lat=1, lon=1, ward_code="W2", kind="well", verified_status="verified_functional")
+        WaterPoint.objects.create(source="t", source_id="a", lat=2.3, lon=37.9, ward_code="W1", kind="borehole", season=[80] * 6 + [10] * 6)
+        WaterPoint.objects.create(source="t", source_id="b", lat=2.3, lon=37.9, ward_code="W2", kind="well", verified_status="verified_functional")
 
     def test_indicators_default_to_latest_period_with_data_and_roll_up_by_area(self):
         wards = body(indicator_views.indicators(rf.get("/", {"indicator": "vci3"})))["rows"]

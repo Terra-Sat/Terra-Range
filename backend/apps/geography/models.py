@@ -22,10 +22,8 @@ class WardIndicator(models.Model):
 
 
 class WaterPoint(models.Model):
-    """A mapped water source for the whole region. ward_code is only a tag used to tailor
-    summaries for ward officers; it never limits where a point is stored or shown.
-    Reported and verified status are separate on purpose: a source is not 'operational'
-    until someone has checked it."""
+    """A mapped water source. Well and borehole records are scoped to Marsabit County.
+    Reported and verified status are separate: a source is not 'operational' until checked."""
     source = models.CharField(max_length=40)              # osm, icpac-act, wpdx, county, ...
     source_id = models.CharField(max_length=80)
     name = models.CharField(max_length=160, blank=True)
