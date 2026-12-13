@@ -336,7 +336,7 @@ class ReportMonthlyAggregationTests(TestCase):
 
 
 class OpenRouterReportTests(SimpleTestCase):
-    def test_management_prompt_translates_indicators_and_limits_recommendations(self):
+    def test_management_prompt_is_a_compact_plain_language_template_brief(self):
         prompt = _build_management_report_prompt(
             "vci",
             "WARD-A",
@@ -349,11 +349,39 @@ class OpenRouterReportTests(SimpleTestCase):
         )
 
         self.assertIn("vegetation condition compared with its seasonal historical range", prompt)
-        self.assertIn("Translate VCI", prompt)
+        self.assertIn("one paragraph of at most 65 words", prompt)
+        self.assertIn("fixed report template", prompt)
+        self.assertIn("explain VCI", prompt)
         self.assertIn("Never tell people to travel or move livestock", prompt)
         self.assertIn("server will append the verified list", prompt)
 
-    def test_fallback_management_report_starts_with_a_plain_language_interpretation(self):
+    def test_management_prompt_bounds_context_and_excludes_template_sections(self):
+        prompt = _build_management_report_prompt(
+            "ndvi",
+            "WARD-A",
+            [{"month": f"2024-{month:02d}", "value": float(month)} for month in range(1, 13)],
+            [{"month": f"2023-{month:02d}", "value": float(month)} for month in range(1, 13)],
+            {"next_3_months": [1, 2, 3, 4]},
+            None,
+            None,
+            {
+                "summary": "x" * 1000,
+                "factors": [{"factor": f"factor-{index}", "value": index} for index in range(7)],
+                "tasks": [{"task": "Do not send task details to the model."}],
+                "limitations": ["Do not send limitations to the model."],
+            },
+            user_prompt="  Focus   " + ("f" * 1000),
+        )
+
+        self.assertIn('"month":"2024-12"', prompt)
+        self.assertNotIn('"month":"2024-01"', prompt)
+        self.assertIn("factor-4", prompt)
+        self.assertNotIn("factor-5", prompt)
+        self.assertNotIn("Do not send task details", prompt)
+        self.assertNotIn("Do not send limitations", prompt)
+        self.assertLess(len(prompt), 4000)
+
+    def test_fallback_management_report_is_a_short_plain_language_interpretation(self):
         series = [
             {"month": "2024-01", "value": 65.0},
             {"month": "2024-02", "value": 48.0},
@@ -370,9 +398,10 @@ class OpenRouterReportTests(SimpleTestCase):
                 {"summary": "Mixed signals.", "factors": [], "tasks": [], "limitations": []},
             )
 
-        self.assertIn("### In plain language", report)
         self.assertIn("grazing conditions in ward WARD-A may be worsening", report)
         self.assertIn("This is not a field check.", report)
+        self.assertNotIn("#", report)
+        self.assertLess(len(report.split()), 40)
 
     def test_slow_provider_logs_timeout_and_returns_fallback_report(self):
         series = [{"month": "2023-01", "value": 10.0}]
@@ -387,7 +416,9 @@ class OpenRouterReportTests(SimpleTestCase):
                 "ndvi", None, series, {}, None, None, {"factors": []}
             )
 
-        self.assertIn("AI summary unavailable", report)
+        self.assertIn("not enough monthly information", report)
+        request_payload = json.loads(urlopen.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(request_payload["max_tokens"], 120)
         self.assertLess(urlopen.call_args.kwargs["timeout"], 30)
         self.assertIn("TimeoutError", logs.output[0])
         self.assertIsNotNone(logs.records[0].exc_info)
@@ -591,6 +622,7 @@ class TrendReportContractTests(TestCase):
         self.assertIn("chart", body)
         self.assertIn("community_conflict_outlook", body)
         self.assertIn("management_report", body)
+        self.assertEqual(body["management_summary"], "Management brief")
 
     def test_pasture_health_indicator_uses_composite_series(self):
         req = RequestFactory().get(
@@ -639,6 +671,7 @@ class TrendReportContractTests(TestCase):
         body = json.loads(response.content)
         self.assertEqual(body["indicator"], "pasture_health")
         self.assertEqual(body["management_report"], "Pasture health management brief")
+        self.assertEqual(body["management_summary"], "Pasture health management brief")
         self.assertGreater(len(body["series"]), 0)
         self.assertEqual(body["series"][0]["value"], 56.75)
         self.assertLess(body["series"][0]["value"], 100)

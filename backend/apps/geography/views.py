@@ -687,7 +687,7 @@ def _resolve_openrouter_model(model_name=None):
 
 
 def _build_management_report_prompt(indicator, ward_code, series, same_month_history, forecast, start_date, end_date, analysis, user_prompt=None):
-    requested_focus = user_prompt.strip() if user_prompt else "Prepare a concise management briefing for this trend and forecast."
+    requested_focus = " ".join(str(user_prompt or "").split())[:240] or "Explain the latest trend and uncertainty."
     indicator_labels = {
         "pasture_health": "estimated grazing-condition signal",
         "ndvi": "satellite measure of vegetation greenness",
@@ -699,97 +699,52 @@ def _build_management_report_prompt(indicator, ward_code, series, same_month_his
     }
     indicator_label = indicator_labels.get(indicator, indicator.replace("_", " "))
     indicator_note = (
-        "The pasture-health value is a composite satellite signal from vegetation and rainfall indicators. "
-        "It is not a direct measurement of edible forage, livestock condition, or field access."
+        "Pasture Health is a composite satellite signal, not a direct measure of edible forage, livestock condition or access."
         if indicator == "pasture_health" else
-        "Explain the selected indicator in everyday terms using only the supplied observations."
+        "Explain the selected indicator in everyday terms using only supplied observations."
     )
+    factors = [
+        {
+            key: factor.get(key)
+            for key in ("factor", "value", "units", "period", "status", "change", "source")
+        }
+        for factor in (analysis.get("factors") or [])[:5]
+    ]
+    context = {
+        "recent_months": series[-6:],
+        "same_month_history": same_month_history[-4:],
+        "forecast_next_3_months": (forecast.get("next_3_months") or [])[:3],
+        "cross_factor_summary": str(analysis.get("summary") or "")[:300],
+        "signals": factors,
+    }
     return (
-        "You are a cautious analytical assistant writing a plain-language report for pastoralists and local officers. "
-        f"{indicator_note} "
-        "Do not invent unsupported facts or values.\n\n"
-        "Return a concise but useful report with these sections in Markdown:\n"
-        "1. Plain-language Summary\n"
-        "2. Executive Summary\n"
-        "3. Trend Analysis\n"
-        "4. Same-Month Comparison with Previous Years\n"
-        "5. 3-Month Outlook\n"
-        "6. Cross-Factor Comparison\n"
-        "7. Risks and Confidence\n"
-        "8. Recommended Actions\n\n"
-        f"Requested focus: {requested_focus}\n"
-        f"Indicator: {indicator_label}\n"
-        f"Ward Code: {ward_code or 'all wards'}\n"
-        f"Date range: {start_date or 'earliest available'} to {end_date or 'latest available'}\n"
-        f"Historical series: {json.dumps(series[-18:])}\n"
-        f"Same-month history: {json.dumps(same_month_history[-10:])}\n"
-        f"Forecast: {json.dumps(forecast)}\n\n"
-        "Instructions:\n"
-        "- Keep it factual and grounded in the numbers supplied.\n"
-        "- Highlight whether the current period is above or below the same month in previous years.\n"
-        "- Include a short forecast narrative for the next 3 months.\n"
-        f"Cross-factor observations and generated tasks: {json.dumps(analysis, ensure_ascii=False)}\n"
-        "- Compare changes within each factor's own units; never compare raw magnitudes across unlike units.\n"
-        "- Distinguish observed, derived, estimated and externally reported data, including dates and source names.\n"
-        "- Do not infer conflict probability, causation, household impact, or livestock movement from environmental conditions.\n"
-        "- Highlight agreement and disagreement between rainfall, vegetation, soil-water and market signals.\n"
-        "- State assumptions clearly, especially if the dataset is short or seasonal.\n"
-        "- Translate NDVI as how green vegetation appears from satellite; do not claim it measures edible grass directly.\n"
-        "- Translate VCI as how vegetation compares with its usual seasonal condition; explain that lower values can signal vegetation stress.\n"
-        "- Use simple language, define or avoid acronyms, and separate satellite estimates from field observations.\n"
-        "- For pasture health, describe only whether the satellite signal suggests grazing conditions are improving, worsening, or steady.\n"
-        "- Nearby pasture comparisons, if supplied, are deterministic same-period scores for wards within 20 km. Do not invent places or directions; the server will append the verified list.\n"
-        "- Never tell people to travel or move livestock to a suggested ward. Require local confirmation of pasture, water, route safety and access.\n"
-        "- End with specific, low-regret verification and coordination tasks supported by the supplied evidence."
+        "Fill only the plain-language brief in Terra Range's fixed report template. "
+        "Return one paragraph of at most 65 words; no title, headings, tables, bullets, repeated metrics or recommendations. "
+        "The template separately displays the trend, forecast, factor table, actions, nearby wards and limitations.\n"
+        f"Focus: {requested_focus}\n"
+        f"Indicator: {indicator_label}; area: {ward_code or 'all wards'}; dates: {start_date or 'earliest available'} to {end_date or 'latest available'}.\n"
+        f"Evidence: {json.dumps(context, ensure_ascii=False, separators=(',', ':'))}\n"
+        f"{indicator_note} Do not invent values, sources, causes, conflict risk or field conditions. "
+        "Explain NDVI as satellite greenness, not edible grass; explain VCI as comparison with usual seasonal vegetation condition. "
+        "Separate satellite estimates from field observations and state uncertainty simply. "
+        "Nearby pasture comparisons are deterministic same-period results; the server will append the verified list. "
+        "Never tell people to travel or move livestock based only on these signals; require local checks of pasture, water, route safety and access."
     )
 
 
 def _generate_trend_report(indicator, ward_code, series, forecast, start_date, end_date, analysis, model_name=None, user_prompt=None):
     resolved_model = _resolve_openrouter_model(model_name)
-    indicator_label = "Pasture Health" if indicator == "pasture_health" else indicator.replace("_", " ").title()
     latest_month = series[-1]["month"] if series else None
     same_month_history = _same_month_history(series, latest_month) if latest_month else []
     if not os.environ.get("OPENROUTER_API_KEY"):
-        current = series[-1]["value"] if series else None
-        current_month = series[-1]["month"] if series else "n/a"
-        prev_avg = sum(item["value"] for item in series[:-1]) / max(len(series) - 1, 1) if len(series) > 1 else None
-        next_3 = forecast.get("next_3_months", [])
-        plain_language = _plain_language_trend(indicator, ward_code, series)
-        report = (
-            f"## Management Brief: {indicator_label}\n"
-            f"**Ward:** {ward_code or 'All wards'}\n"
-            f"**Period:** {start_date or series[0]['month']} to {end_date or series[-1]['month']}\n"
-            f"**Latest value:** {current} in {current_month}\n"
-            f"**Historical average:** {prev_avg}\n\n"
-            f"### In plain language\n{plain_language}\n\n"
-            f"### Executive Summary\n"
-            f"The current {indicator_label.lower()} signal is {current} for {current_month}. The historical average before this point is {prev_avg}. This suggests a {('strong' if current and prev_avg and current >= prev_avg else 'mixed')} recent position relative to earlier performance.\n\n"
-            f"### Trend Analysis\n"
-            f"The dataset spans {len(series)} monthly observations, with the most recent values showing the latest direction of change in the selected ward.\n\n"
-            f"### 3-Month Outlook\n"
-            f"The seasonal forecast indicates the next 3 months are likely to track around {next_3 if next_3 else 'the current trend'}. This supports a cautious but practical planning stance.\n\n"
-            f"### Cross-Factor Comparison\n"
-            f"{analysis['summary']}\n\n"
-            + "\n".join(f"- {x['factor']}: {x['value']} {x['units']} ({x['status']}, {x['period']}); latest change: {x['change'] if x['change'] is not None else 'not available'}" for x in analysis['factors'])
-            + "\n\n### Important Tasks\n"
-            + "\n".join(f"- **{x['priority']} · {x['timeframe']}:** {x['task']} (Owner: {x['owner']}) — {x['evidence']}" for x in analysis['tasks'])
-            + "\n\n### Limitations\n"
-            + "\n".join(f"- {x}" for x in analysis['limitations'])
-            + "\n\n"
-            f"### Recommended Actions\n"
-            f"Use these signals to prioritize verification and routine preparedness. Do not treat this analysis as a conflict forecast or as a substitute for local assessment."
-        )
-        if user_prompt:
-            report = f"## Requested focus\n{user_prompt}\n\n{report}"
-        return report
+        return _plain_language_trend(indicator, ward_code, series)
 
-    latest_month = series[-1]["month"] if series else None
-    same_month_history = _same_month_history(series, latest_month) if latest_month else []
     prompt = _build_management_report_prompt(indicator, ward_code, series, same_month_history, forecast, start_date, end_date, analysis, user_prompt)
     payload = {
         "model": resolved_model,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.3,
+        "max_tokens": 120,
     }
     headers = {
         "Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}",
@@ -802,14 +757,14 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
             data = json.loads(response.read().decode("utf-8"))
             choices = data.get("choices") or []
             if choices:
-                return choices[0]["message"]["content"].strip()
+                return choices[0]["message"]["content"].strip()[:1000]
     except Exception as exc:
         logger.exception(
             "OpenRouter management report request failed (model=%s, error_type=%s)",
             resolved_model,
             type(exc).__name__,
         )
-    return "AI summary unavailable; the endpoint is running without a valid OpenRouter key or the call failed."
+    return _plain_language_trend(indicator, ward_code, series)
 
 
 def _plain_language_trend(indicator, ward_code, series):
@@ -1008,7 +963,7 @@ def trend_report_poc(request):
         stage = "model_selection"
         model_used = _resolve_openrouter_model(model_name)
         stage = "management_report"
-        report = _generate_trend_report(
+        management_summary = _generate_trend_report(
             indicator_key,
             ward_code,
             series,
@@ -1019,7 +974,7 @@ def trend_report_poc(request):
             model_used,
             user_prompt,
         )
-        report += _nearby_pasture_report_section(nearby_pasture)
+        report = management_summary + _nearby_pasture_report_section(nearby_pasture)
 
         stage = "same_month_history"
         latest_month = series[-1]["month"] if series else None
@@ -1057,6 +1012,7 @@ def trend_report_poc(request):
                     "note": "Each factor is scaled within its own observed range; colours are not a shared risk score."},
         "community_conflict_outlook": None,
         "management_report": report,
+        "management_summary": management_summary,
         "nearby_pasture": nearby_pasture,
         })
     except Exception as exc:
