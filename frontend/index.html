@@ -1493,7 +1493,7 @@
             <button type="button" data-map-export="csv">CSV data</button>
             <button type="button" data-map-export="geotiff">GeoTIFF</button>
           </div>
-          <p class="sidebar-help">Image exports include legends. Data exports include values and map styling metadata.</p>
+          <p class="sidebar-help">PNG and SVG layouts include a title, location, legend, north arrow, scale bar, neatline, attribution and CRS. SVG does not embed raster basemaps; GeoJSON, CSV and GeoTIFF remain data exports.</p>
         </details>
         <p id="mapToolsStatus" role="status" aria-live="polite">Map downloads use the current boundary level, focus and period.</p>
       </div>
@@ -1600,8 +1600,8 @@
           constituencies: { code: ["code"], name: ["name"], parent: ["parent_code"] },
           wards: { code: ["code"], name: ["name"], parent: ["parent_code"] },
         },
-        /* Default basemap: 'auto' (CARTO light/dark following the theme), or one of the BASEMAPS ids, or 'none'. */
-        basemap: "auto",
+        /* Default basemap: one of the BASEMAPS ids, or 'none'. */
+        basemap: "esri-topo",
         /* Glyphs are only needed for the water point name labels on the map. Hover popups work without them.
            LIMITATION: this URL and font name were not verified against a live request while writing this file.
            For production, self-host glyphs and point this at your own server. Set to null to disable map labels. */
@@ -1618,30 +1618,10 @@
          FIX: the old style defined an "esri" source but its layer used a source called "osm", which does not
          exist. MapLibre rejects the style, so the map never loaded. Here every layer references a defined source.
          POLICY NOTES (check the current terms before production use, they change):
-         - CARTO: free basemaps are for non-commercial use with attribution; commercial use needs a CARTO plan.
          - Esri World Imagery: attribution is mandatory; production use generally expects an ArcGIS account/API key.
-         - OpenStreetMap's own tile server is deliberately NOT used. It enforces its tile usage policy (valid Referer,
-           no heavy or embedded-app use) and blocks clients that do not comply.
-         - If the active basemap keeps failing, fallbackBasemap() steps down: CARTO, then Esri topo, then Esri imagery, then none.
+         - If the active basemap keeps failing, fallbackBasemap() steps down: Esri topo, Esri imagery, then none.
          If TerraSat is serving this commercially, use a paid or self-hosted tile provider and replace the URLs below. */
-      const R = window.devicePixelRatio > 1 ? "@2x" : "";
-      const sub = (t) => ["a", "b", "c", "d"].map((s) => t.replace("{s}", s));
-      const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
       const BASEMAPS = {
-        "carto-light": {
-          label: "Light (CARTO)",
-          tiles: sub(`https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}${R}.png`),
-          maxzoom: 20,
-          attribution: `${OSM_ATTR} © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>`,
-          paint: { "raster-opacity": 1 },
-        },
-        "carto-dark": {
-          label: "Dark (CARTO)",
-          tiles: sub(`https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}${R}.png`),
-          maxzoom: 20,
-          attribution: `${OSM_ATTR} © <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>`,
-          paint: { "raster-opacity": 1 },
-        },
         esri: {
           label: "Satellite (Esri)",
           tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
@@ -1734,6 +1714,8 @@
         return { label: "Critical", className: "report-status-critical" };
       }
 
+      let reportLocationVersion = 0;
+
       function selectedReportWard() {
         if (S.sel?.level !== "wards") return null;
         return S.feats.wards?.[S.sel.id] || null;
@@ -1745,14 +1727,60 @@
         return ward ? `${ward.n.name} (${code})` : code;
       }
 
+      function reportNeedsWardSelection() {
+        return S.sel?.level === "constituencies" || (!S.sel && Boolean(S.constFocus));
+      }
+
+      function invalidateReportForLocationChange() {
+        reportLocationVersion += 1;
+        const hasReport = Boolean(window.__terraManagementReport || $("reportMarkdown").innerHTML);
+        if (hasReport) {
+          window.__terraManagementReport = "";
+          window.__terraFactorAnalysis = null;
+          window.__terraReportChartSvg = "";
+          $("reportMarkdown").innerHTML = "";
+          $("reportChartWrap").style.display = "none";
+          ["reportChartImage", "reportMapImage", "reportHeatmapImage"].forEach((id) => {
+            $(id).hidden = true;
+            $(id).removeAttribute("src");
+          });
+        }
+        if ($("reportChatStatus").textContent.startsWith("Generating ")) {
+          $("reportChatStatus").textContent = "Location changed while the report was generating. Generate it again for the current selection.";
+        } else if (hasReport) {
+          $("reportChatStatus").textContent = "Location changed. Generate a new report for the current selection.";
+        }
+      }
+
       function syncReportWardSelection() {
         const field = $("reportWard");
         if (!field) return;
         const ward = selectedReportWard();
-        field.value = ward?.n.code || "";
+        const code = ward?.n.code || "";
+        const changed = field.value !== code;
+        const requiresWard = reportNeedsWardSelection();
+        const generate = $("reportGenerate");
+        const wasDisabled = generate.disabled;
+        field.value = code;
         field.readOnly = !!ward;
+        field.disabled = requiresWard;
+        generate.disabled = requiresWard;
         field.placeholder = ward ? `${ward.n.name} selected` : "Optional ward code";
+        if (changed) invalidateReportForLocationChange();
+        if (requiresWard) {
+          const location = S.sel?.level === "constituencies"
+            ? S.feats.constituencies[S.sel.id]?.n.name
+            : find("constituencies", S.constFocus)?.n.name;
+          $("reportChatStatus").textContent = `Trend reports are ward-scoped. Select a ward${location ? ` in ${location}` : ""} to generate one.`;
+        } else if (wasDisabled) {
+          $("reportChatStatus").textContent = ward
+            ? `Ready to generate a report for ${ward.n.name}.`
+            : "Ready to generate a report for all wards.";
+        }
       }
+      $("reportWard").addEventListener("input", () => {
+        if (!selectedReportWard() && !reportNeedsWardSelection()) invalidateReportForLocationChange();
+      });
 
       function formatReportSummary(body) {
         const series = Array.isArray(body?.series) ? body.series : [];
@@ -1909,6 +1937,11 @@
       }
 
       async function generateTrendReport() {
+        if (reportNeedsWardSelection()) {
+          syncReportWardSelection();
+          return;
+        }
+        const locationVersion = reportLocationVersion;
         const indicator = $("reportIndicator").value || "ndvi";
         const wardCode = selectedReportWard()?.n.code || $("reportWard").value.trim();
         const wardLabel = reportWardLabel(wardCode);
@@ -1942,6 +1975,10 @@
           if (!response.ok) {
             throw new Error(body.error || body.detail || `Report generation failed (${response.status})`);
           }
+          if (locationVersion !== reportLocationVersion) {
+            $("reportChatStatus").textContent = "Location changed while the report was generating. Generate it again for the current selection.";
+            return;
+          }
           const chart = body.chart || {};
           const report = body.management_report || "No report returned.";
           const mapData = body.map || {};
@@ -1966,6 +2003,10 @@
           $("reportMarkdown").innerHTML = `${renderReportSummary(body)}${renderFactorEvidence(factors)}${renderMarkdown(report)}`;
           window.__terraReportChartSvg = chart.svg || "";
         } catch (err) {
+          if (locationVersion !== reportLocationVersion) {
+            $("reportChatStatus").textContent = "Location changed while the report was generating. Generate it again for the current selection.";
+            return;
+          }
           $("reportChatStatus").textContent = err.message || "Unable to generate the report right now.";
         }
       }
@@ -2277,23 +2318,8 @@
           .join("");
       }
       function waterPointsInScope() {
-        let wardCodes = null;
-        if (S.sel?.level === "wards") {
-          const ward = S.feats.wards[S.sel.id];
-          wardCodes = new Set(ward ? [ward.n.code] : []);
-        } else {
-          const selectedConstituency = S.sel?.level === "constituencies"
-            ? S.feats.constituencies[S.sel.id]?.n.code
-            : S.constFocus;
-          if (selectedConstituency) {
-            wardCodes = new Set(
-              (S.feats.wards || []).filter((f) => f.n.parent === selectedConstituency).map((f) => f.n.code),
-            );
-          } else if (S.sel?.level === "counties") {
-            wardCodes = new Set((S.feats.wards || []).map((f) => f.n.code));
-          }
-        }
-        if (!wardCodes) return S.water;
+        if (!S.feats.wards) return S.water;
+        const wardCodes = new Set(visible("wards").map((feature) => feature.n.code));
         return S.water.filter((feature) => wardCodes.has(String(feature.properties?.ward || "")));
       }
       async function loadWaterPoints() {
@@ -2324,10 +2350,10 @@
       }
 
       function addWaterPointsLayer() {
-        if (!styleReady) return; /* the map 'load' handler calls this again once the style is ready */
         const features = waterPointsInScope();
-        const data = { type: "FeatureCollection", features };
         renderWaterSummary(features);
+        if (!styleReady) return; /* the map 'load' handler calls this again once the style is ready */
+        const data = { type: "FeatureCollection", features };
         if (map.getSource("waterpoints")) {
           map.getSource("waterpoints").setData(data);
           updateComparisonWaterPoints();
@@ -2461,9 +2487,18 @@
       const find = (level, code) => S.feats[level].find((f) => f.n.code === code);
       const parentOf = (level, f) => (idx(level) > 0 ? find(LV[idx(level) - 1].id, f.n.parent) : null);
 
-      /* Scope: selected unit first, then an optional constituency focus. */
+      /* Scope: selected unit and its descendants, then an optional constituency focus. */
       function inScope(level, f) {
-        if (S.sel) return level === S.sel.level && f.id === S.sel.id;
+        if (S.sel) {
+          let currentLevel = level;
+          let current = f;
+          while (idx(currentLevel) > idx(S.sel.level)) {
+            current = parentOf(currentLevel, current);
+            currentLevel = LV[idx(currentLevel) - 1].id;
+            if (!current) return false;
+          }
+          return currentLevel === S.sel.level && current.id === S.sel.id;
+        }
         const c = S.constFocus;
         if (!c) return true;
         if (level === "wards") return f.n.parent === c;
@@ -2498,7 +2533,6 @@
         return style;
       }
       function resolveBasemap() {
-        if (S.basemap === "auto") return isDark() ? "carto-dark" : "carto-light";
         return S.basemap;
       }
       function applyBasemap(forceId) {
@@ -2519,7 +2553,7 @@
       /* Temporary step-down when the active basemap keeps failing. It does not change the saved choice. */
       function fallbackBasemap() {
         const failed = activeBasemap;
-        const next = failed && failed.startsWith("carto") ? "esri-topo" : failed === "esri-topo" ? "esri" : "none";
+        const next = failed === "esri-topo" ? "esri" : "none";
         applyBasemap(next);
         const name = BASEMAPS[failed] ? BASEMAPS[failed].label : String(failed);
         showNote(
@@ -2894,6 +2928,7 @@
         paintIndicator();
       }
       function applyScope() {
+        addWaterPointsLayer();
         if (!mapReady) return;
         LV.forEach((l) =>
           S.feats[l.id].forEach((f) => {
@@ -2902,7 +2937,6 @@
             if (compareMapReady) compareMap.setFeatureState({ source: l.id, id: f.id }, state);
           }),
         );
-        addWaterPointsLayer();
       }
       function fitBox(b) {
         if (!mapReady) return;
@@ -2933,7 +2967,11 @@
       function setLevel(id, keepSel) {
         setHover(null);
         S.level = id;
-        if (!keepSel) clearSel();
+        if (!keepSel) {
+          dropSel();
+          if (id === "counties") S.constFocus = "";
+        }
+        applyScope();
         restyle();
         render();
         renderRangelandCondition();
@@ -2950,25 +2988,31 @@
       function clearSel() {
         dropSel();
         applyScope();
-        trend();
-        renderRangelandCondition();
+        render();
       }
       function select(level, id) {
+        const feature = S.feats[level]?.[id];
+        if (!feature) return;
+        if (S.sel?.level === level && S.sel.id === id) return;
         dropSel();
         S.sel = { level, id };
+        if (level === "counties") S.constFocus = "";
+        else if (level === "constituencies") S.constFocus = feature.n.code;
+        else S.constFocus = feature.n.parent;
         syncReportWardSelection();
         applyScope();
         if (mapReady) map.setFeatureState({ source: level, id }, { sel: true });
         if (compareMapReady) compareMap.setFeatureState({ source: level, id }, { sel: true });
-        if (mapReady) fitBox(S.feats[level][id].n.bbox);
-        renderCard();
-        renderList();
-        trend();
-        renderRangelandCondition();
+        if (mapReady) fitBox(feature.n.bbox);
+        render();
+        history.replaceState(null, "", `#${S.level}${S.constFocus ? "," + S.constFocus : ""}`);
       }
       function setConstFocus(code) {
         S.constFocus = code;
-        clearSel();
+        S.level = code ? "constituencies" : "counties";
+        dropSel();
+        applyScope();
+        restyle();
         render();
         if (code) {
           const f = find("constituencies", code);
@@ -2985,16 +3029,23 @@
           .querySelectorAll("button")
           .forEach((b) => b.setAttribute("aria-pressed", b.dataset.id === S.level));
         const cs = [["", "All constituencies"], ...S.feats.constituencies.map((f) => [f.n.code, f.n.name])];
+        const selectedConstituency = S.sel?.level === "constituencies"
+          ? S.feats.constituencies[S.sel.id]
+          : S.sel?.level === "wards"
+            ? find("constituencies", S.feats.wards[S.sel.id]?.n.parent)
+            : null;
+        const constituencyCode = selectedConstituency?.n.code || S.constFocus;
         $("fConst").innerHTML = cs.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("");
-        $("fConst").value = S.constFocus;
-        const ws = S.feats.wards.filter((f) => !S.constFocus || f.n.parent === S.constFocus);
+        $("fConst").value = constituencyCode;
+        const ws = S.feats.wards.filter((f) => !constituencyCode || f.n.parent === constituencyCode);
         $("fWard").innerHTML =
           `<option value="">All wards</option>` + ws.map((f) => `<option value="${f.id}">${esc(f.n.name)}</option>`).join("");
+        $("fWard").value = S.sel?.level === "wards" ? String(S.sel.id) : "";
         $("listTitle").textContent = `${lv.label} units (${visible(S.level).length})`;
         renderList();
         renderCrumbs();
         if (S.sel) renderCard();
-        if (mapReady) refresh();
+        if (dataReady) refresh();
       }
       function renderList() {
         const q = $("q").value.trim().toLowerCase(),
@@ -3502,8 +3553,9 @@
         }
         const acc = new Map();
         W.forEach((f, i) => {
-          const k = level === "counties" ? S.feats.counties[0].n.code : f.n.parent,
-            a = acc.get(k) || { s: 0, w: 0, t: 0 },
+          const k = level === "counties" ? find("constituencies", f.n.parent)?.n.parent : f.n.parent;
+          if (!k) return;
+          const a = acc.get(k) || { s: 0, w: 0, t: 0 },
             v = D.mat[i][p];
           a.t += f.n.area;
           if (v != null) {
@@ -3526,6 +3578,12 @@
         if (S.sel) {
           const f = S.feats[S.sel.level][S.sel.id];
           return f ? { level: S.sel.level, code: f.n.code, label: f.n.name } : null;
+        }
+        if (S.constFocus) {
+          const constituency = find("constituencies", S.constFocus);
+          if (constituency) {
+            return { level: "constituencies", code: constituency.n.code, label: constituency.n.name };
+          }
         }
         const county = S.feats.counties && S.feats.counties[0];
         return county ? { level: "counties", code: county.n.code, label: county.n.name } : null;
@@ -3575,11 +3633,7 @@
           ? "No data"
           : `${fmt(X.ind, value)}${X.ind === "rain_pon3" ? "% of normal" : " (VCI 0-100)"}`;
         const sameSeason = sameMonthMean(D, target.level, target.code, X.p);
-        const unitWards = S.feats.wards.filter((f) => {
-          if (target.level === "wards") return f.n.code === target.code;
-          if (target.level === "constituencies") return f.n.parent === target.code;
-          return inScope("wards", f);
-        });
+        const unitWards = visible("wards");
         const validWards = unitWards.filter((f) => {
           const i = S.feats.wards.indexOf(f);
           return D.mat[i] && D.mat[i][X.p] != null;
@@ -4273,6 +4327,81 @@
         const noData = `<rect x="${xStart}" y="${noDataY}" width="12" height="10" fill="${NODATA}" stroke="#263238" stroke-width="1" stroke-dasharray="2 2"/><text x="${xStart + 18}" y="${noDataY + 9}" fill="${muted}" font-family="sans-serif" font-size="9">No data (not zero)</text>`;
         return `<defs>${defs.join("")}</defs>${title}${rows.join("")}${noData}`;
       }
+      function mapExportTitle(data) {
+        return data.conflict
+          ? "Ward conflict score"
+          : S.mapMode === "composite"
+            ? "Relative composite index"
+            : S.mapMode === "overlay"
+              ? "Side-by-side indicator comparison"
+              : X.ind ? IND[X.ind].label : "Administrative boundaries";
+      }
+      function mapExportLocation() {
+        if (S.sel) return S.feats[S.sel.level]?.[S.sel.id]?.n.name || "Selected location";
+        if (S.constFocus) return find("constituencies", S.constFocus)?.n.name || "Selected constituency";
+        const features = visible(S.level);
+        return features.length === 1 ? features[0].n.name : `All ${LV[idx(S.level)].plural}`;
+      }
+      function mapScaleMetrics(targetMap, maxWidth = 120) {
+        if (!targetMap) return null;
+        const latitude = Math.max(-85, Math.min(85, targetMap.getCenter().lat));
+        const metersPerPixel = Math.cos(latitude * Math.PI / 180) * 40075016.68557849 /
+          (512 * (2 ** targetMap.getZoom()));
+        const maxDistance = metersPerPixel * maxWidth;
+        if (!Number.isFinite(maxDistance) || maxDistance <= 0) return null;
+        const magnitude = 10 ** Math.floor(Math.log10(maxDistance));
+        const distance = [5, 2, 1].map((multiple) => multiple * magnitude).find((value) => value <= maxDistance);
+        if (!distance) return null;
+        const label = distance >= 1000
+          ? `${Number((distance / 1000).toFixed(distance % 1000 === 0 ? 0 : 1))} km`
+          : distance < 1
+            ? `${Math.round(distance * 100)} cm`
+            : `${distance} m`;
+        return { width: distance / metersPerPixel, label };
+      }
+      function mapExportFooterLines(width, includeBasemap) {
+        const attribution = BASEMAPS[activeBasemap]?.attribution || "None";
+        const attributionNode = document.createElement("span");
+        attributionNode.innerHTML = attribution;
+        const attributionText = (attributionNode.textContent || "None").replace(/\s+/g, " ").trim();
+        const source = S.dataSource === "api" ? "Terra Range data services" : "Terra Range boundary data";
+        const basemapText = includeBasemap ? attributionText : "Raster basemap not embedded in SVG";
+        const maxChars = Math.max(24, Math.floor((width - 28) / 4.8));
+        return [
+          `Source: ${source} · Basemap: ${basemapText}`,
+          `Projection: WGS 84 / Web Mercator (EPSG:3857) · Exported: ${new Date().toISOString().slice(0, 10)}`,
+        ].flatMap((line) => wrapLegendText(line, maxChars));
+      }
+      function mapExportContext(data, width, includeBasemap = true) {
+        const period = data.activePeriod || "Period unavailable";
+        const location = mapExportLocation();
+        return {
+          title: mapExportTitle(data),
+          subtitle: `${location} · ${LV[idx(S.level)].label} · ${period}`,
+          period,
+          footerLines: mapExportFooterLines(width, includeBasemap),
+        };
+      }
+      function svgNorthArrowMarkup(targetMap, x, y, dark) {
+        const ink = dark ? "#e6e8e6" : "#1f2933";
+        const panel = dark ? "#111517" : "#ffffff";
+        const bearing = -targetMap.getBearing();
+        return `<g transform="translate(${x} ${y})"><rect width="34" height="45" rx="3" fill="${panel}" fill-opacity="0.92" stroke="${ink}" stroke-opacity="0.5"/><text x="17" y="12" text-anchor="middle" fill="${ink}" font-family="sans-serif" font-size="10" font-weight="700">N</text><g transform="rotate(${bearing} 17 29)"><path d="M17 17 L24 35 L17 31 L10 35 Z" fill="${ink}"/><line x1="17" y1="17" x2="17" y2="39" stroke="${ink}" stroke-width="1"/></g></g>`;
+      }
+      function svgScaleBarMarkup(targetMap, x, y, dark, maxWidth) {
+        const scale = mapScaleMetrics(targetMap, maxWidth);
+        if (!scale) return "";
+        const ink = dark ? "#e6e8e6" : "#1f2933";
+        const panel = dark ? "#111517" : "#ffffff";
+        const width = scale.width;
+        return `<g transform="translate(${x} ${y})"><rect x="-6" y="-19" width="${width + 12}" height="39" rx="3" fill="${panel}" fill-opacity="0.92" stroke="${ink}" stroke-opacity="0.5"/><text x="0" y="-5" fill="${ink}" font-family="sans-serif" font-size="9">0</text><text x="${width}" y="-5" text-anchor="end" fill="${ink}" font-family="sans-serif" font-size="9">${esc(scale.label)}</text><rect x="0" y="0" width="${width / 2}" height="6" fill="${ink}"/><rect x="${width / 2}" y="0" width="${width / 2}" height="6" fill="${panel}" stroke="${ink}" stroke-width="1"/><path d="M0 -1 V8 M${width} -1 V8" stroke="${ink}" stroke-width="1"/></g>`;
+      }
+      function svgMapFooterMarkup(lines, width, y, dark) {
+        const ink = dark ? "#a3adb0" : "#52606d";
+        return lines.map((line, index) =>
+          `<text x="14" y="${y + 10 + index * 11}" fill="${ink}" font-family="sans-serif" font-size="8">${esc(line)}</text>`,
+        ).join("");
+      }
       function svgPathForGeometry(geometry, targetMap = map) {
         if (!geometry || !targetMap) return "";
         const polygons = geometry.type === "Polygon"
@@ -4325,21 +4454,16 @@
         const mapHeight = Math.max(1, mapPaneHeight * paneScale);
         const header = 60;
         const entries = mapLegendEntries(payload.data);
-        const period = payload.data.activePeriod || "Period unavailable";
+        const layout = mapExportContext(payload.data, width, false);
+        const period = layout.period;
         const legendTop = header + mapHeight + 8;
         const legendHeight = split
           ? Math.max(mapLegendLayout(entries.slice(0, 1), paneWidth).height, mapLegendLayout(entries.slice(1, 2), paneWidth).height)
           : mapLegendLayout(entries, width).height;
-        const height = legendTop + legendHeight + 8;
+        const footerTop = legendTop + legendHeight + 4;
+        const height = footerTop + layout.footerLines.length * 11 + 18;
         const dark = isDark();
-        const title = payload.data.conflict
-          ? "Ward conflict score"
-          : S.mapMode === "composite"
-            ? "Relative composite index"
-            : S.mapMode === "overlay"
-              ? "Side-by-side indicator comparison"
-              : X.ind ? IND[X.ind].label : "Administrative boundaries";
-        const subtitle = `${S.level} · ${payload.data.activePeriod || "period unavailable"}`;
+        const { title, subtitle } = layout;
         const features = payload.collection.features;
         let paths = "", contextOutlines = "", outlines = "", interactionOutlines = "";
         if (split) {
@@ -4387,16 +4511,25 @@
             : payload.data.conflict
               ? "Conflict indicator score · see dashboard methodology"
               : (X.ind ? IND[X.ind].note : "Administrative boundary map");
+        const northArrows = split
+          ? svgNorthArrowMarkup(map, paneWidth - 48, 10, dark) + svgNorthArrowMarkup(compareMap, width - 48, 10, dark)
+          : svgNorthArrowMarkup(map, width - 48, 10, dark);
+        const scaleBars = split
+          ? svgScaleBarMarkup(map, 14, mapHeight - 32, dark, Math.max(30, paneWidth - 60)) +
+              svgScaleBarMarkup(compareMap, paneWidth + 14, mapHeight - 32, dark, Math.max(30, paneWidth - 60))
+          : svgScaleBarMarkup(map, 14, mapHeight - 32, dark, Math.max(30, width - 60));
+        const neatline = `<rect x="0.5" y="0.5" width="${width - 1}" height="${mapHeight - 1}" fill="none" stroke="${dark ? "#cbd5e1" : "#334155"}" stroke-width="1"/>`;
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="map-title map-desc">
           <title id="map-title">${esc(title)}</title><desc id="map-desc">${esc(subtitle)}. ${esc(overlayLabels)}</desc>
           <rect width="100%" height="100%" fill="${dark ? "#111517" : "#f4f5f2"}"/>
           <text x="14" y="21" fill="${dark ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="16" font-weight="700">${esc(title)}</text>
           <text x="14" y="38" fill="${dark ? "#a3adb0" : "#52606d"}" font-family="sans-serif" font-size="11">${esc(subtitle)}</text>
           ${split ? `<text x="14" y="${header - 6}" fill="${dark ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="11" font-weight="700">${esc(IND[payload.data.ids[0]].label)}</text><text x="${paneWidth + 14}" y="${header - 6}" fill="${dark ? "#e6e8e6" : "#1f2933"}" font-family="sans-serif" font-size="11" font-weight="700">${esc(IND[payload.data.ids[1]].label)}</text>` : ""}
-          <g transform="translate(0 ${header})"><rect width="${width}" height="${mapHeight}" fill="${dark ? "#1a2022" : "#e9eee9"}"/>${paths}${contextOutlines}${outlines}${interactionOutlines}<line x1="${paneWidth}" y1="0" x2="${paneWidth}" y2="${mapHeight}" stroke="${dark ? "#667177" : "#77838a"}" stroke-width="1"/></g>
+          <g transform="translate(0 ${header})"><rect width="${width}" height="${mapHeight}" fill="${dark ? "#1a2022" : "#e9eee9"}"/>${paths}${contextOutlines}${outlines}${interactionOutlines}<line x1="${paneWidth}" y1="0" x2="${paneWidth}" y2="${mapHeight}" stroke="${dark ? "#667177" : "#77838a"}" stroke-width="1"/>${neatline}${northArrows}${scaleBars}</g>
           ${split
             ? svgLegendMarkup(entries.slice(0, 1), paneWidth, legendTop, dark, 0, "Left legend", period) + svgLegendMarkup(entries.slice(1, 2), paneWidth, legendTop, dark, paneWidth, "Right legend", period)
             : svgLegendMarkup(entries, width, legendTop, dark, 0, "Map legend", period)}
+          ${svgMapFooterMarkup(layout.footerLines, width, footerTop, dark)}
         </svg>`;
         return new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
       }
@@ -4467,6 +4600,71 @@
         ctx.font = "9px sans-serif";
         ctx.fillText("No data (not zero)", xStart + 18, noDataY + 9);
       }
+      function drawCanvasNorthArrow(ctx, targetMap, x, y, dark) {
+        const ink = dark ? "#e6e8e6" : "#1f2933";
+        const panel = dark ? "#111517" : "#ffffff";
+        ctx.fillStyle = panel;
+        ctx.strokeStyle = ink;
+        ctx.globalAlpha = 0.94;
+        ctx.fillRect(x, y, 34, 45);
+        ctx.globalAlpha = 0.5;
+        ctx.strokeRect(x, y, 34, 45);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ink;
+        ctx.font = "700 10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("N", x + 17, y + 12);
+        ctx.save();
+        ctx.translate(x + 17, y + 29);
+        ctx.rotate(-targetMap.getBearing() * Math.PI / 180);
+        ctx.beginPath();
+        ctx.moveTo(0, -12);
+        ctx.lineTo(7, 6);
+        ctx.lineTo(0, 2);
+        ctx.lineTo(-7, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(0, -12);
+        ctx.lineTo(0, 10);
+        ctx.stroke();
+        ctx.restore();
+        ctx.textAlign = "left";
+      }
+      function drawCanvasScaleBar(ctx, targetMap, x, y, dark, maxWidth) {
+        const scale = mapScaleMetrics(targetMap, maxWidth);
+        if (!scale) return;
+        const ink = dark ? "#e6e8e6" : "#1f2933";
+        const panel = dark ? "#111517" : "#ffffff";
+        ctx.globalAlpha = 0.94;
+        ctx.fillStyle = panel;
+        ctx.strokeStyle = ink;
+        ctx.fillRect(x - 6, y - 19, scale.width + 12, 39);
+        ctx.globalAlpha = 0.5;
+        ctx.strokeRect(x - 6, y - 19, scale.width + 12, 39);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ink;
+        ctx.font = "9px sans-serif";
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        ctx.fillText("0", x, y - 5);
+        ctx.textAlign = "right";
+        ctx.fillText(scale.label, x + scale.width, y - 5);
+        ctx.fillStyle = ink;
+        ctx.fillRect(x, y, scale.width / 2, 6);
+        ctx.fillStyle = panel;
+        ctx.fillRect(x + scale.width / 2, y, scale.width / 2, 6);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x, y, scale.width, 6);
+        ctx.textAlign = "left";
+      }
+      function drawCanvasMapFooter(ctx, lines, width, y, dark) {
+        ctx.fillStyle = dark ? "#a3adb0" : "#52606d";
+        ctx.font = "8px sans-serif";
+        ctx.textAlign = "left";
+        lines.forEach((line, index) => ctx.fillText(line, 14, y + 10 + index * 11, width - 28));
+      }
       function waitForMapRender(target) {
         return new Promise((resolve) => {
           target.once("render", resolve);
@@ -4487,32 +4685,29 @@
         const pixelRatio = source.width / map.getContainer().clientWidth;
         const header = 60;
         const entries = mapLegendEntries(payload.data);
-        const period = payload.data.activePeriod || "Period unavailable";
+        const layout = mapExportContext(payload.data, cssWidth);
+        const period = layout.period;
+        const legendTop = header + mapHeight + 4;
         const legendHeight = split
           ? Math.max(mapLegendLayout(entries.slice(0, 1), paneWidth).height, mapLegendLayout(entries.slice(1, 2), paneWidth).height)
           : mapLegendLayout(entries, cssWidth).height;
+        const footerTop = legendTop + legendHeight + 4;
+        const footerHeight = layout.footerLines.length * 11 + 12;
         const output = document.createElement("canvas");
         output.width = Math.round(cssWidth * pixelRatio);
-        output.height = Math.round((header + mapHeight + legendHeight) * pixelRatio);
+        output.height = Math.round((footerTop + footerHeight + 6) * pixelRatio);
         const context = output.getContext("2d");
         if (!context) throw new Error("Browser could not prepare the map image canvas.");
         context.scale(pixelRatio, pixelRatio);
         const dark = isDark();
         context.fillStyle = dark ? "#111517" : "#f4f5f2";
-        context.fillRect(0, 0, cssWidth, header + mapHeight + legendHeight);
+        context.fillRect(0, 0, cssWidth, footerTop + footerHeight + 6);
         context.fillStyle = dark ? "#e6e8e6" : "#1f2933";
         context.font = "700 16px sans-serif";
-        const title = payload.data.conflict
-          ? "Ward conflict score"
-          : S.mapMode === "composite"
-            ? "Relative composite index"
-            : S.mapMode === "overlay"
-              ? "Side-by-side indicator comparison"
-              : X.ind ? IND[X.ind].label : "Administrative boundaries";
-        context.fillText(title, 14, 21, cssWidth - 28);
+        context.fillText(layout.title, 14, 21, cssWidth - 28);
         context.fillStyle = dark ? "#a3adb0" : "#52606d";
         context.font = "11px sans-serif";
-        context.fillText(`${S.level} · ${payload.data.activePeriod || "period unavailable"}`, 14, 39);
+        context.fillText(layout.subtitle, 14, 39, cssWidth - 28);
         if (split) {
           context.fillStyle = dark ? "#e6e8e6" : "#1f2933";
           context.font = "700 11px sans-serif";
@@ -4520,18 +4715,29 @@
           context.fillText(IND[payload.data.ids[1]].label, paneWidth + 14, header - 6, paneWidth - 28);
           context.drawImage(source, 0, header, paneWidth, mapHeight);
           context.drawImage(compareMap.getCanvas(), paneWidth, header, paneWidth, mapHeight);
+          drawCanvasNorthArrow(context, map, paneWidth - 48, header + 10, dark);
+          drawCanvasNorthArrow(context, compareMap, cssWidth - 48, header + 10, dark);
+          drawCanvasScaleBar(context, map, 14, header + mapHeight - 32, dark, Math.max(30, paneWidth - 60));
+          drawCanvasScaleBar(context, compareMap, paneWidth + 14, header + mapHeight - 32, dark, Math.max(30, paneWidth - 60));
           context.strokeStyle = dark ? "#667177" : "#77838a";
           context.lineWidth = 1;
           context.beginPath();
           context.moveTo(paneWidth, header);
           context.lineTo(paneWidth, header + mapHeight);
           context.stroke();
-          drawCanvasLegend(context, entries.slice(0, 1), paneWidth, header + mapHeight + 4, dark, 0, "Left legend", period);
-          drawCanvasLegend(context, entries.slice(1, 2), paneWidth, header + mapHeight + 4, dark, paneWidth, "Right legend", period);
+          context.strokeRect(0.5, header + 0.5, cssWidth - 1, mapHeight - 1);
+          drawCanvasLegend(context, entries.slice(0, 1), paneWidth, legendTop, dark, 0, "Left legend", period);
+          drawCanvasLegend(context, entries.slice(1, 2), paneWidth, legendTop, dark, paneWidth, "Right legend", period);
         } else {
           context.drawImage(source, 0, header, cssWidth, mapHeight);
-          drawCanvasLegend(context, entries, cssWidth, header + mapHeight + 4, dark, 0, "Map legend", period);
+          drawCanvasNorthArrow(context, map, cssWidth - 48, header + 10, dark);
+          drawCanvasScaleBar(context, map, 14, header + mapHeight - 32, dark, Math.max(30, cssWidth - 60));
+          context.strokeStyle = dark ? "#cbd5e1" : "#334155";
+          context.lineWidth = 1;
+          context.strokeRect(0.5, header + 0.5, cssWidth - 1, mapHeight - 1);
+          drawCanvasLegend(context, entries, cssWidth, legendTop, dark, 0, "Map legend", period);
         }
+        drawCanvasMapFooter(context, layout.footerLines, cssWidth, footerTop, dark);
         return new Promise((resolve, reject) => {
           output.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Browser could not encode the map image.")), "image/png");
         });
@@ -5071,28 +5277,35 @@
         const D = cur(),
           I = IND[X.ind],
           p = X.p,
-          w = valsAt("wards", p);
-        const c = valsAt("counties", p).values().next().value || {},
-          pc = p > 0 ? valsAt("counties", p - 1).values().next().value || {} : {};
-        const arr = S.feats.wards
-          .map((f) => ({ f, v: (w.get(f.n.code) || {}).v }))
+          target = conditionTarget();
+        if (!target) {
+          $("kpis").innerHTML = "";
+          return;
+        }
+        const value = valsAt(target.level, p).get(target.code) || {},
+          previous = p > 0 ? valsAt(target.level, p - 1).get(target.code) || {} : {},
+          wardValues = valsAt("wards", p);
+        const scopedWards = visible("wards");
+        const arr = scopedWards
+          .map((f) => ({ f, v: (wardValues.get(f.n.code) || {}).v }))
           .filter((o) => o.v != null)
           .sort((a, b) => a.v - b.v);
-        const delta = c.v != null && pc.v != null ? c.v - pc.v : null,
-          n = S.feats.wards.length;
+        const validCount = arr.length;
+        const belowCount = I.flag == null ? null : arr.filter((o) => o.v < I.flag).length;
+        const delta = value.v != null && previous.v != null ? value.v - previous.v : null;
         const card = (t, big, sub) => `<div class="kpi"><small>${esc(t)}</small><b>${esc(big)}</b><small>${sub}</small></div>`;
         $("kpis").innerHTML =
-          card(`County mean · ${I.label}`, fmt(X.ind, c.v), `${esc(klass(X.ind, c.v) || I.status)} · period ${esc(D.periods[p])}`) +
+          card(`${target.label} · ${I.label}`, fmt(X.ind, value.v), `${esc(klass(X.ind, value.v) || I.status)} · period ${esc(D.periods[p])}`) +
           card(
             I.flag != null ? `Wards below ${I.flag}` : "Wards with valid data",
-            I.flag != null ? `${arr.filter((o) => o.v < I.flag).length} of ${arr.length}` : `${arr.length} of ${n}`,
-            arr.length < n ? `${n - arr.length} ward(s) without valid data` : "All wards reporting",
+            I.flag != null ? `${belowCount} of ${validCount}` : `${validCount} of ${scopedWards.length}`,
+            `${validCount} of ${scopedWards.length} wards in ${esc(target.label)} with valid data`,
           ) +
-          card("Lowest ward", arr.length ? fmt(X.ind, arr[0].v) : "n/a", arr.length ? esc(arr[0].f.n.name) : "no data") +
+          card(`Lowest ward · ${target.label}`, arr.length ? fmt(X.ind, arr[0].v) : "n/a", arr.length ? esc(arr[0].f.n.name) : "no data in selected location") +
           card(
-            "Change vs previous period",
+            `${target.label} change vs previous period`,
             delta == null ? "n/a" : (delta > 0 ? "+" : "") + delta.toFixed(I.dec + (I.dec ? 0 : 1)),
-            "county mean · " + I.status,
+            `${esc(I.status)} · selected location`,
           );
       }
       function rank() {
@@ -5271,7 +5484,6 @@
         if (mapReady) {
           map.setPaintProperty("bg", "background-color", cssVar("--mapbg"));
           if (compareMapReady) compareMap.setPaintProperty("bg", "background-color", cssVar("--mapbg"));
-          applyBasemap(); /* 'auto' basemap follows the theme */
           [trendC, rankC].forEach((c) => c && c.update());
           if (cur() && hasChart()) heat();
         }
@@ -5330,9 +5542,13 @@
 
         /* basemap selector */
         const saved = safeGet("basemap");
-        if (saved && (saved === "auto" || saved === "none" || BASEMAPS[saved])) S.basemap = saved;
+        if (saved === "auto" || saved === "carto-light" || saved === "carto-dark") {
+          S.basemap = CFG.basemap;
+          safeSet("basemap", S.basemap);
+        } else if (saved && (saved === "none" || BASEMAPS[saved])) {
+          S.basemap = saved;
+        }
         $("bmSel").innerHTML =
-          `<option value="auto">Auto (follows theme)</option>` +
           Object.entries(BASEMAPS).map(([id, b]) => `<option value="${id}">${esc(b.label)}</option>`).join("") +
           `<option value="none">None</option>`;
         $("bmSel").value = S.basemap;
@@ -5368,9 +5584,7 @@
           const id = +e.target.value;
           S.level = "wards";
           restyle();
-          render();
           select("wards", id);
-          $("fWard").value = String(id);
         };
         $("q").oninput = renderList;
         $("populationToggle").onchange = (e) => {
@@ -5447,12 +5661,18 @@
       const PIX_API = "/api/v1/boundaries/pixels/";
       const PIX_SRC  = "pix-raster";
       const PIX_LYR  = "pix-raster-layer";
+      const savedPixOpacity = Number(safeGet("pixelLayerOpacity"));
       const PIX = {
         ind: "",          // active indicator: "", "vci", or "ndvi"
         layers: {},       // {vci: [...meta], ndvi: [...meta]}
         selPk: null,      // currently displayed layer pk
-        opacity: 0.70,
+        opacity: safeGet("pixelLayerOpacity") !== null &&
+          Number.isFinite(savedPixOpacity) && savedPixOpacity >= 0 && savedPixOpacity <= 100
+          ? savedPixOpacity / 100
+          : 0.70,
       };
+      $("pixOpacity").value = String(Math.round(PIX.opacity * 100));
+      $("pixOpacityVal").textContent = `${$("pixOpacity").value}%`;
 
       /* VCI class colours (mirror pixel_store.py DEFAULT_COLORS) */
       const VCI_CLASSES = [
@@ -5507,6 +5727,7 @@
 
       function setPixOpacity(v) {
         PIX.opacity = v / 100;
+        safeSet("pixelLayerOpacity", v);
         if (styleReady && map.getLayer(PIX_LYR))
           map.setPaintProperty(PIX_LYR, "raster-opacity", PIX.opacity);
       }

@@ -28,7 +28,15 @@ Configure these environment variables on the hosting service:
 - `SECURE_HSTS_SECONDS`: leave unset (defaults to `0`) until HTTPS is confirmed;
   then consider enabling HSTS.
 
-Run `python backend/manage.py migrate` as the host's pre-deploy/release command.
+Run both database setup commands as the host's pre-deploy/release command:
+
+```bash
+python backend/manage.py migrate
+python backend/manage.py load_locations --wards-geojson backend/data/wards.geojson
+```
+
+The location load is required for WhatsApp's county → sub-county → ward selection after a person
+replies `YES`. It is safe to rerun after migrations; it updates locations by code.
 The container's startup command runs `collectstatic` and then Gunicorn, binding
 to the host-provided `PORT` (or `8000` for local container runs).
 Gunicorn starts with one worker to limit per-instance memory use; increase the

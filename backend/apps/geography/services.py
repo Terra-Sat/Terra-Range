@@ -3,9 +3,11 @@ import json
 import logging
 import os
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 import requests
+from django.db import DatabaseError, connection
 
 from .models import WardIndicator
 
@@ -18,6 +20,8 @@ MAX_PASTURE_INPUT_ROWS = 5000
 OPENROUTER_FREE_MODEL = "openrouter/free"
 OPENROUTER_TIMEOUT_SECONDS = 6
 MAX_AI_NARRATIVE_LENGTH = 200
+NEARBY_PASTURE_RADIUS_KM = 20
+MAX_NEARBY_PASTURE_WARDS = 3
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,23 @@ class WardPastureSummary:
     change: float | None
     direction: Literal["up", "down", "unchanged"] | None
     reason: str | None = None
+
+
+@dataclass(frozen=True)
+class NearbyPastureWard:
+    ward_code: str
+    name: str
+    distance_km: float
+    score: float
+
+
+@dataclass(frozen=True)
+class NearbyPastureComparison:
+    radius_km: int
+    period: str | None
+    selected_score: float | None
+    compared_wards: int
+    better_wards: tuple[NearbyPastureWard, ...]
 
 
 def build_pasture_health_series(records):
@@ -82,19 +103,34 @@ def _coverage_percent(records):
     return round(sum(fractions) / len(fractions) * 100, 1)
 
 
-def get_ward_pasture_summary(ward_code: str) -> WardPastureSummary:
+def _pasture_components(records):
+    indicators = {row["indicator"] for row in records}
+    components = set()
+    if {"vci", "vci3"} & indicators:
+        components.add("vegetation")
+    if "ndvi" in indicators:
+        components.add("greenness")
+    if {"rain_pon3", "rain_mm"} & indicators:
+        components.add("rainfall")
+    return components
+
+
+def get_ward_pasture_summary(ward_code: str, *, end_date: date | None = None) -> WardPastureSummary:
     """Return a recent pasture trend for exactly one validated ward code.
 
     At least two months with vegetation observations are required to report a
     trend. Rainfall-only months are not scored as pasture health.
     """
     ward_code = _validate_ward_code(ward_code)
+    query = WardIndicator.objects.filter(
+        ward_code=ward_code,
+        indicator__in=PASTURE_INDICATORS,
+        value__isnull=False,
+    )
+    if end_date is not None:
+        query = query.filter(period_start__lte=end_date)
     records = list(
-        WardIndicator.objects.filter(
-            ward_code=ward_code,
-            indicator__in=PASTURE_INDICATORS,
-            value__isnull=False,
-        )
+        query
         .order_by("-period_start")
         .values("indicator", "period_start", "value", "valid_fraction")[:MAX_PASTURE_INPUT_ROWS]
     )
@@ -151,49 +187,147 @@ def get_ward_pasture_summary(ward_code: str) -> WardPastureSummary:
     )
 
 
+def _nearby_ward_boundaries(ward_code: str, radius_km: int) -> list[tuple[str, str, float]]:
+    """Return other ward polygons within the requested boundary-to-boundary distance."""
+    try:
+        from .views import _layer_columns, _layers, _q
+
+        layer = _layers().get("wards")
+        if not layer:
+            logger.warning("nearby pasture lookup skipped: ward boundary layer is not configured")
+            return []
+
+        config = {**layer, "level": "wards"}
+        geometry, code, name, _ = _layer_columns(config)
+        table = f"public.{_q(config['table'])}"
+        geometry_col, code_col, name_col = _q(geometry), _q(code), _q(name)
+        target_geometry = f"ST_Transform(target.{geometry_col}, 4326)::geography"
+        other_geometry = f"ST_Transform(other.{geometry_col}, 4326)::geography"
+        distance = f"ST_Distance({target_geometry}, {other_geometry})"
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT other.{code_col}::text, other.{name_col}::text,
+                       {distance} / 1000.0
+                FROM {table} AS target
+                JOIN {table} AS other ON other.{geometry_col} IS NOT NULL
+                WHERE target.{code_col}::text = %s
+                  AND target.{geometry_col} IS NOT NULL
+                  AND other.{code_col}::text <> %s
+                  AND ST_DWithin({target_geometry}, {other_geometry}, %s)
+                ORDER BY {distance}, other.{name_col}
+                """,
+                [ward_code, ward_code, radius_km * 1000],
+            )
+            return [
+                (str(code_value), str(name_value), round(float(distance_km), 1))
+                for code_value, name_value, distance_km in cursor.fetchall()
+            ]
+    except DatabaseError as exc:
+        logger.warning("nearby pasture boundary lookup failed: %s", type(exc).__name__)
+        return []
+
+
+def compare_nearby_pasture(
+    summary: WardPastureSummary,
+    *,
+    radius_km: int = NEARBY_PASTURE_RADIUS_KM,
+) -> NearbyPastureComparison:
+    """Find up to three nearby wards with a higher pasture score in the same month."""
+    latest = summary.latest
+    if latest is None:
+        return NearbyPastureComparison(radius_km, None, None, 0, ())
+
+    neighbors = _nearby_ward_boundaries(summary.ward_code, radius_km)
+    codes = [summary.ward_code, *(code for code, _, _ in neighbors)]
+    rows = WardIndicator.objects.filter(
+        ward_code__in=codes,
+        period_start__year=int(latest.month[:4]),
+        period_start__month=int(latest.month[5:7]),
+        indicator__in=PASTURE_INDICATORS,
+        value__isnull=False,
+    ).order_by("ward_code", "period_start", "indicator").values(
+        "ward_code", "indicator", "period_start", "value", "valid_fraction"
+    )
+    records_by_ward = {}
+    for row in rows:
+        records_by_ward.setdefault(row["ward_code"], []).append(row)
+
+    selected_components = _pasture_components(records_by_ward.get(summary.ward_code, []))
+    if not selected_components:
+        return NearbyPastureComparison(radius_km, latest.month, latest.value, 0, ())
+
+    better = []
+    compared = 0
+    for code, name, distance_km in neighbors:
+        records = records_by_ward.get(code, [])
+        if _pasture_components(records) != selected_components:
+            continue
+        scores = build_pasture_health_series(records)
+        if not scores:
+            continue
+        compared += 1
+        score = scores[-1]["value"]
+        if score > latest.value:
+            better.append(NearbyPastureWard(code, name, distance_km, score))
+
+    better.sort(key=lambda ward: (-ward.score, ward.distance_km, ward.name))
+    return NearbyPastureComparison(
+        radius_km=radius_km,
+        period=latest.month,
+        selected_score=latest.value,
+        compared_wards=compared,
+        better_wards=tuple(better[:MAX_NEARBY_PASTURE_WARDS]),
+    )
+
+
 def _deterministic_pasture_summary(summary: WardPastureSummary, ward_label: str, language: str) -> str:
     if summary.status != "ready":
         if summary.latest is None:
             if language == "sw":
-                return f"Terra Range: bado hakuna data ya kutosha ya malisho kwa {ward_label} kuonyesha mwenendo."
-            return f"Terra Range: not enough pasture data for {ward_label} to calculate a trend yet."
+                return f"Terra Range: bado hatuna taarifa za kutosha za satelaiti kujua kama hali ya malisho {ward_label} inabadilika."
+            return f"Terra Range: not enough recent satellite observations to tell whether grazing conditions in {ward_label} are changing."
         if language == "sw":
             return (
-                f"Terra Range: hakuna data ya kutosha ya miezi ya malisho kwa {ward_label} "
-                f"kuhesabu mwenendo. Alama ya sasa: {summary.latest.value:.1f}/100 ({summary.latest.month})."
+                f"Terra Range: tuna mwezi mmoja tu wa taarifa za satelaiti kwa {ward_label}; "
+                "tunahitaji miezi miwili au zaidi ili kuona kama hali ya malisho inabadilika."
             )
         return (
-            f"Terra Range: not enough monthly pasture data for {ward_label} to calculate a trend yet. "
-            f"Latest score: {summary.latest.value:.1f}/100 ({summary.latest.month})."
+            f"Terra Range: we have only one month of satellite observations for {ward_label}; "
+            "at least two months are needed to tell whether grazing conditions are changing."
         )
 
-    latest = summary.latest
     previous = summary.previous
-    change_label = "improved" if summary.direction == "up" else "declined" if summary.direction == "down" else "was unchanged"
-    coverage = (
-        f"{latest.data_coverage_percent:.0f}%"
-        if latest.data_coverage_percent is not None
-        else "not available"
-    )
+    trend = {
+        "up": ("zinaonekana kuimarika", "may be improving"),
+        "down": ("zinaonekana kuzorota", "may be getting worse"),
+        "unchanged": ("zimebadilika kidogo", "have changed little"),
+    }
+    sw_trend, en_trend = trend[summary.direction]
     if language == "sw":
         return (
-            f"Terra Range: mwenendo wa malisho {ward_label}. Alama ya sasa {latest.value:.1f}/100 "
-            f"({latest.month}), mabadiliko {summary.change:+.1f} tangu {previous.month}; "
-            f"ufunikaji wa data {coverage}. Ni kipimo cha satelaiti, si tathmini ya shambani."
+            f"Terra Range: taarifa za satelaiti zinaonyesha hali ya malisho {ward_label} {sw_trend} "
+            f"ikilinganishwa na {previous.month}. Haya si matokeo yaliyothibitishwa shambani."
         )
     return (
-        f"Terra Range: pasture trend for {ward_label}. Latest score {latest.value:.1f}/100 "
-        f"({latest.month}), {change_label} {abs(summary.change):.1f} points since {previous.month}; "
-        f"data coverage {coverage}. Satellite signal, not a field assessment."
+        f"Terra Range: satellite observations suggest grazing conditions in {ward_label} {en_trend} "
+        f"compared with {previous.month}. This is not a field assessment."
     )
 
 
-def _openrouter_pasture_narrative(summary: WardPastureSummary, *, api_key: str, language: str, session) -> str | None:
+def _openrouter_pasture_narrative(
+    summary: WardPastureSummary,
+    *,
+    ward_label: str,
+    api_key: str,
+    language: str,
+    session,
+) -> str | None:
     if not api_key or not api_key.strip():
         logger.info("OPENROUTER_API_KEY is not configured; using deterministic pasture summary")
         return None
 
-    series = [{"month": point.month, "score": point.value} for point in summary.series]
     language_name = "Swahili" if language == "sw" else "English"
     payload = {
         "model": OPENROUTER_FREE_MODEL,
@@ -201,15 +335,26 @@ def _openrouter_pasture_narrative(summary: WardPastureSummary, *, api_key: str, 
             {
                 "role": "system",
                 "content": (
-                    f"Write one short sentence in {language_name} describing the direction of the pasture score. "
-                    "Use only the supplied monthly scores. Do not add causes, recommendations, locations, "
-                    "or numbers. Return plain text only, at most 18 words."
+                    f"Write one short sentence in plain {language_name} for a pastoralist. "
+                    "Explain whether satellite signs suggest grazing conditions are improving, worsening, "
+                    "or steady. Do not use GIS acronyms, invent causes, claim field verification, "
+                    "or make travel recommendations. Return plain text only, at most 25 words."
                 ),
             },
-            {"role": "user", "content": json.dumps({"monthly_scores": series})},
+            {
+                "role": "user",
+                "content": json.dumps({
+                    "ward": ward_label,
+                    "monthly_scores": [
+                        {"month": point.month, "pasture_signal_score": point.value}
+                        for point in summary.series
+                    ],
+                    "direction": summary.direction,
+                }),
+            },
         ],
         "temperature": 0.2,
-        "max_tokens": 60,
+        "max_tokens": 80,
     }
 
     try:
@@ -253,38 +398,48 @@ def format_ward_pasture_summary(
     *,
     ward_label: str,
     language: str = "en",
+    nearby: NearbyPastureComparison | None = None,
     api_key: str | None = None,
     session=None,
 ) -> str:
-    """Render a concise ward summary, optionally using OpenRouter's free-only router."""
+    """Render a plain-language ward summary with evidence-based nearby comparisons."""
     deterministic = _deterministic_pasture_summary(summary, ward_label, language)
-    if summary.status != "ready":
-        return deterministic
-
-    narrative = _openrouter_pasture_narrative(
-        summary,
-        api_key=api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", ""),
-        language=language,
-        session=session if session is not None else requests,
-    )
-    if not narrative:
-        return deterministic
-
-    latest = summary.latest
-    previous = summary.previous
-    coverage = (
-        f"{latest.data_coverage_percent:.0f}%"
-        if latest.data_coverage_percent is not None
-        else "not available"
-    )
-    if language == "sw":
-        return (
-            f"Terra Range: mwenendo wa malisho {ward_label}. {narrative} "
-            f"Alama ya sasa {latest.value:.1f}/100 ({latest.month}), mabadiliko {summary.change:+.1f} "
-            f"tangu {previous.month}; ufunikaji wa data {coverage}. Ni kipimo cha satelaiti, si tathmini ya shambani."
+    narrative = None
+    if summary.status == "ready":
+        narrative = _openrouter_pasture_narrative(
+            summary,
+            ward_label=ward_label,
+            api_key=api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", ""),
+            language=language,
+            session=session if session is not None else requests,
         )
-    return (
-        f"Terra Range: pasture trend for {ward_label}. {narrative} "
-        f"Latest score {latest.value:.1f}/100 ({latest.month}), change {summary.change:+.1f} "
-        f"points since {previous.month}; data coverage {coverage}. Satellite signal, not a field assessment."
-    )
+    if narrative:
+        caveat = "Hii ni ishara ya satelaiti, si tathmini ya shambani." if language == "sw" else "This is a satellite signal, not a field assessment."
+        text = f"Terra Range: {narrative} {caveat}"
+    else:
+        text = deterministic
+    if nearby is None or nearby.period is None:
+        return text
+
+    if nearby.better_wards:
+        places = ", ".join(
+            f"{ward.name} (about {ward.distance_km:g} km)"
+            for ward in nearby.better_wards
+        )
+        if language == "sw":
+            return (
+                f"{text} Maeneo ya karibu yenye ishara bora ya satelaiti ({nearby.period}): {places}. "
+                "Thibitisha hali ya malisho, maji na njia na wenyeji kabla ya safari."
+            )
+        return (
+            f"{text} Nearby wards within {nearby.radius_km} km with a stronger satellite pasture signal ({nearby.period}): {places}. "
+            "Check pasture, water and route access locally before travelling."
+        )
+
+    if nearby.compared_wards:
+        if language == "sw":
+            return f"{text} Hakuna wadi ya karibu yenye ishara bora kati ya maeneo yenye data inayolinganishwa."
+        return f"{text} No nearby ward with a stronger signal was found among the wards with comparable data."
+    if language == "sw":
+        return f"{text} Hakuna data ya satelaiti inayolinganishwa ya malisho kwa maeneo ya karibu."
+    return f"{text} Comparable recent satellite pasture data is not available for nearby wards."

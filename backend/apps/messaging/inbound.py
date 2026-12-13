@@ -12,6 +12,7 @@ from apps.messaging.core.keywords import Intent, parse_intent
 from apps.messaging.core.phone import normalise_ke
 from apps.messaging.enums import Channel, ConsentStatus, Purpose, should_advance
 from apps.messaging.messages import (
+    render,
     render_whatsapp_locations_unavailable,
     render_whatsapp_menu,
     render_whatsapp_summary_unavailable,
@@ -92,10 +93,15 @@ def _pasture_trend_reply(recipient):
         logger.error("pasture summary requested but apps.geography is not installed")
         return render_whatsapp_summary_unavailable(recipient.language)
 
-    from apps.geography.services import format_ward_pasture_summary, get_ward_pasture_summary
+    from apps.geography.services import (
+        compare_nearby_pasture,
+        format_ward_pasture_summary,
+        get_ward_pasture_summary,
+    )
 
     try:
         summary = get_ward_pasture_summary(recipient.ward_code)
+        nearby = compare_nearby_pasture(summary)
     except ValueError as exc:
         logger.warning("pasture summary rejected invalid ward code: %s", str(exc))
         return render_whatsapp_ward_required(recipient.language)
@@ -107,6 +113,7 @@ def _pasture_trend_reply(recipient):
         summary,
         ward_label=_ward_label(recipient),
         language=recipient.language,
+        nearby=nearby,
     )
 
 
@@ -239,6 +246,13 @@ def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> Handle
                     first_question = location_flow.start(recipient)
                     if first_question is not None:
                         flow_replies = [first_question]
+                    elif channel == Channel.WHATSAPP:
+                        flow_replies = [
+                            location_flow.FlowReply(
+                                Purpose.LOCATION_PROMPT,
+                                render_whatsapp_locations_unavailable(recipient.language),
+                            )
+                        ]
             elif intent == Intent.HELP:
                 outcome, reply = "help_unknown_sender", Purpose.HELP
             else:
@@ -258,13 +272,20 @@ def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> Handle
             else:
                 send_advisory(recipient, status_reply, reference=status_reference)
     if phone and reply:
-        if channel == Channel.WHATSAPP and reply == Purpose.WELCOME and recipient and _has_selected_ward(recipient):
+        if channel == Channel.WHATSAPP and reply == Purpose.WELCOME and recipient:
+            if _has_selected_ward(recipient):
+                body = render_whatsapp_menu(recipient.language, _ward_label(recipient))
+                purpose = reply
+            elif flow_replies:
+                # Combine the confirmation and the next step so WhatsApp gets one clear reply to YES.
+                next_step = flow_replies.pop(0)
+                body = f"{render(reply, recipient.language, channel=channel)}\n\n{next_step.body}"
+                purpose = next_step.purpose
+            else:
+                body = render(reply, recipient.language, channel=channel)
+                purpose = reply
             send_transactional_text(
-                purpose=reply,
-                body=render_whatsapp_menu(recipient.language, _ward_label(recipient)),
-                phone=phone,
-                recipient=recipient,
-                channel=channel,
+                purpose=purpose, body=body, phone=phone, recipient=recipient, channel=channel,
             )
         else:
             send_transactional(

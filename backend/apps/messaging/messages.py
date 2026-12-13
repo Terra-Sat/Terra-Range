@@ -55,7 +55,7 @@ def render(purpose, language="en", *, channel=Channel.SMS):
 
 _LOCATION_TEXT = {
     "en": {
-        "ask": "Terra Range: which {level} are you in? Reply with a number:",
+        "ask": "Terra Range: which {level} are you in? Select by replying with its number:",
         "more": "MORE for more options",
         "back": "BACK to go one step back",
         "unlisted": "0 if {name} is as close as you can say",

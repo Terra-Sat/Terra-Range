@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import urllib.request
+from dataclasses import asdict
 from datetime import datetime
 
 import pandas as pd
@@ -24,7 +25,13 @@ from django.db.models.functions import TruncMonth
 from django.http import Http404, JsonResponse
 
 from .models import ClimateIndex, SeasonalOutlook, WardIndicator, WardStat, WaterPoint
-from .services import OPENROUTER_TIMEOUT_SECONDS, build_pasture_health_series
+from .services import (
+    NEARBY_PASTURE_RADIUS_KM,
+    OPENROUTER_TIMEOUT_SECONDS,
+    build_pasture_health_series,
+    compare_nearby_pasture,
+    get_ward_pasture_summary,
+)
 from .waterpoint_scope import is_in_scope_water_point
 
 logger = logging.getLogger(__name__)
@@ -681,24 +688,35 @@ def _resolve_openrouter_model(model_name=None):
 
 def _build_management_report_prompt(indicator, ward_code, series, same_month_history, forecast, start_date, end_date, analysis, user_prompt=None):
     requested_focus = user_prompt.strip() if user_prompt else "Prepare a concise management briefing for this trend and forecast."
-    indicator_label = "Pasture Health Index (0-100)" if indicator == "pasture_health" else indicator
+    indicator_labels = {
+        "pasture_health": "estimated grazing-condition signal",
+        "ndvi": "satellite measure of vegetation greenness",
+        "vci": "vegetation condition compared with its seasonal historical range",
+        "vci3": "three-month vegetation condition compared with its seasonal historical range",
+        "rain_mm": "measured rainfall in millimetres",
+        "rain_pon3": "three-month rainfall compared with the historical normal",
+        "rain_spi3": "three-month rainfall anomaly relative to the historical climate",
+    }
+    indicator_label = indicator_labels.get(indicator, indicator.replace("_", " "))
     indicator_note = (
-        "This is a composite pasture-health score based on VCI, NDVI and rainfall signal. "
-        "Scores above ~60 indicate relatively healthy grazing conditions, while lower values suggest stress, poor cover or rainfall deficit."
-        if indicator == "pasture_health" else "Use the supplied historical values and forecast numbers accurately."
+        "The pasture-health value is a composite satellite signal from vegetation and rainfall indicators. "
+        "It is not a direct measurement of edible forage, livestock condition, or field access."
+        if indicator == "pasture_health" else
+        "Explain the selected indicator in everyday terms using only the supplied observations."
     )
     return (
-        "You are a cautious analytical assistant writing a management-facing report. "
+        "You are a cautious analytical assistant writing a plain-language report for pastoralists and local officers. "
         f"{indicator_note} "
         "Do not invent unsupported facts or values.\n\n"
         "Return a concise but useful report with these sections in Markdown:\n"
-        "1. Executive Summary\n"
-        "2. Trend Analysis\n"
-        "3. Same-Month Comparison with Previous Years\n"
-        "4. 3-Month Outlook\n"
-        "5. Cross-Factor Comparison\n"
-        "6. Risks and Confidence\n"
-        "7. Recommended Actions\n\n"
+        "1. Plain-language Summary\n"
+        "2. Executive Summary\n"
+        "3. Trend Analysis\n"
+        "4. Same-Month Comparison with Previous Years\n"
+        "5. 3-Month Outlook\n"
+        "6. Cross-Factor Comparison\n"
+        "7. Risks and Confidence\n"
+        "8. Recommended Actions\n\n"
         f"Requested focus: {requested_focus}\n"
         f"Indicator: {indicator_label}\n"
         f"Ward Code: {ward_code or 'all wards'}\n"
@@ -716,7 +734,12 @@ def _build_management_report_prompt(indicator, ward_code, series, same_month_his
         "- Do not infer conflict probability, causation, household impact, or livestock movement from environmental conditions.\n"
         "- Highlight agreement and disagreement between rainfall, vegetation, soil-water and market signals.\n"
         "- State assumptions clearly, especially if the dataset is short or seasonal.\n"
-        "- For pasture health, interpret the score as a grazing-condition indicator and mention stress risks, recovery potential, and management implications.\n"
+        "- Translate NDVI as how green vegetation appears from satellite; do not claim it measures edible grass directly.\n"
+        "- Translate VCI as how vegetation compares with its usual seasonal condition; explain that lower values can signal vegetation stress.\n"
+        "- Use simple language, define or avoid acronyms, and separate satellite estimates from field observations.\n"
+        "- For pasture health, describe only whether the satellite signal suggests grazing conditions are improving, worsening, or steady.\n"
+        "- Nearby pasture comparisons, if supplied, are deterministic same-period scores for wards within 20 km. Do not invent places or directions; the server will append the verified list.\n"
+        "- Never tell people to travel or move livestock to a suggested ward. Require local confirmation of pasture, water, route safety and access.\n"
         "- End with specific, low-regret verification and coordination tasks supported by the supplied evidence."
     )
 
@@ -731,12 +754,14 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
         current_month = series[-1]["month"] if series else "n/a"
         prev_avg = sum(item["value"] for item in series[:-1]) / max(len(series) - 1, 1) if len(series) > 1 else None
         next_3 = forecast.get("next_3_months", [])
+        plain_language = _plain_language_trend(indicator, ward_code, series)
         report = (
             f"## Management Brief: {indicator_label}\n"
             f"**Ward:** {ward_code or 'All wards'}\n"
             f"**Period:** {start_date or series[0]['month']} to {end_date or series[-1]['month']}\n"
             f"**Latest value:** {current} in {current_month}\n"
             f"**Historical average:** {prev_avg}\n\n"
+            f"### In plain language\n{plain_language}\n\n"
             f"### Executive Summary\n"
             f"The current {indicator_label.lower()} signal is {current} for {current_month}. The historical average before this point is {prev_avg}. This suggests a {('strong' if current and prev_avg and current >= prev_avg else 'mixed')} recent position relative to earlier performance.\n\n"
             f"### Trend Analysis\n"
@@ -785,6 +810,63 @@ def _generate_trend_report(indicator, ward_code, series, forecast, start_date, e
             type(exc).__name__,
         )
     return "AI summary unavailable; the endpoint is running without a valid OpenRouter key or the call failed."
+
+
+def _plain_language_trend(indicator, ward_code, series):
+    """Translate a technical trend into a cautious sentence without the AI service."""
+    area = f" in ward {ward_code}" if ward_code else " across the selected area"
+    if len(series) < 2:
+        return f"There is not enough monthly information to describe how conditions are changing{area}."
+
+    previous, latest = float(series[-2]["value"]), float(series[-1]["value"])
+    direction = "improving" if latest > previous else "worsening" if latest < previous else "steady"
+    comparison = f"compared with {series[-2]['month']}"
+    if indicator in {"pasture_health", "pasture-health"}:
+        return (
+            f"Satellite signs suggest grazing conditions{area} may be {direction} {comparison}. "
+            "This is not a field check."
+        )
+    if indicator == "ndvi":
+        quality = "greener" if latest > previous else "less green" if latest < previous else "much the same"
+        return (
+            f"Satellite images suggest vegetation{area} looks {quality} {comparison}. "
+            "Greenness does not confirm edible grass or access."
+        )
+    if indicator in {"vci", "vci3"}:
+        return (
+            f"Satellite signs suggest vegetation condition{area} is {direction} {comparison}. "
+            "This is a comparison with usual seasonal conditions, not a field check."
+        )
+    if indicator in {"rainfall", "rain_mm", "rain_pon3", "rain_spi3"}:
+        movement = "higher" if latest > previous else "lower" if latest < previous else "similar"
+        return (
+            f"The rainfall signal{area} was {movement} than in {series[-2]['month']}; "
+            "this alone does not confirm pasture or water access."
+        )
+    return f"The selected environmental signal{area} is {direction} {comparison}; confirm local conditions in the field."
+
+
+def _nearby_pasture_report_section(comparison):
+    if not comparison or comparison.get("period") is None:
+        return ""
+
+    wards = comparison.get("better_wards") or []
+    radius_km = comparison.get("radius_km", NEARBY_PASTURE_RADIUS_KM)
+    title = f"\n\n### Nearby pasture signals within {radius_km} km ({comparison['period']})\n"
+    if wards:
+        details = "\n".join(
+            f"- **{ward['name']}**: about {ward['distance_km']:g} km away; recent satellite pasture signal is higher than the selected ward."
+            for ward in wards
+        )
+    elif comparison.get("compared_wards"):
+        details = "No nearby ward with a higher comparable pasture signal was found."
+    else:
+        details = "No comparable recent satellite pasture data was available for nearby wards."
+    caveat = (
+        "\n\nThese are satellite estimates, not confirmed grazing conditions. "
+        "Check pasture, water, route safety and local access with local monitors before making travel or livestock-movement decisions."
+    )
+    return title + details + caveat
 
 
 def trend_report_poc(request):
@@ -897,6 +979,19 @@ def trend_report_poc(request):
         chart = _chart_payload(series, forecast)
         stage = "factor_analysis"
         analysis = _report_factor_analysis(ward_code, start_date, end_date, indicator_key, series)
+        nearby_pasture = None
+        if ward_code:
+            stage = "nearby_pasture"
+            pasture_summary = get_ward_pasture_summary(ward_code, end_date=end_date)
+            comparison = compare_nearby_pasture(pasture_summary)
+            nearby_pasture = {
+                "radius_km": comparison.radius_km,
+                "period": comparison.period,
+                "selected_score": comparison.selected_score,
+                "compared_wards": comparison.compared_wards,
+                "better_wards": [asdict(ward) for ward in comparison.better_wards],
+            }
+            analysis["nearby_pasture"] = nearby_pasture
         try:
             stage = "map"
             map_svg = _report_map_svg(indicator_key, ward_code, end_date)
@@ -914,7 +1009,7 @@ def trend_report_poc(request):
         model_used = _resolve_openrouter_model(model_name)
         stage = "management_report"
         report = _generate_trend_report(
-            indicator,
+            indicator_key,
             ward_code,
             series,
             forecast,
@@ -924,6 +1019,7 @@ def trend_report_poc(request):
             model_used,
             user_prompt,
         )
+        report += _nearby_pasture_report_section(nearby_pasture)
 
         stage = "same_month_history"
         latest_month = series[-1]["month"] if series else None
@@ -961,6 +1057,7 @@ def trend_report_poc(request):
                     "note": "Each factor is scaled within its own observed range; colours are not a shared risk score."},
         "community_conflict_outlook": None,
         "management_report": report,
+        "nearby_pasture": nearby_pasture,
         })
     except Exception as exc:
         logger.exception(

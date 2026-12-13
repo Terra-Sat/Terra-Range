@@ -264,12 +264,26 @@ def test_whatsapp_service_replies_name_whatsapp_channel(whatsapp, tree):
 
 def test_a_whatsapp_yes_grants_whatsapp_consent_only(whatsapp, tree):
     say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert len(FakeSmsProvider.outbox) == 1
     say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     recipient = person()
     statuses = {c.channel: c.status for c in Consent.objects.filter(recipient=recipient)}
     assert statuses == {Channel.WHATSAPP: ConsentStatus.ACTIVE}  # no SMS consent was created or granted
     assert set(OutboundLog.objects.values_list("provider", flat=True)) == {"fake"}
+    assert "subscribed to pasture and water alerts on WhatsApp" in last_body()
     assert "which county" in last_body()
+    assert "Select by replying with its number" in last_body()
+    assert "1. Marsabit" in last_body()
+    assert len(FakeSmsProvider.outbox) == 2
+
+
+def test_whatsapp_yes_explains_when_location_options_are_not_loaded(whatsapp, db):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    assert person().awaiting_location is False
+    assert "subscribed to pasture and water alerts on WhatsApp" in last_body()
+    assert "ward selection is temporarily unavailable" in last_body()
 
 
 def test_whatsapp_location_selection_finishes_with_ward_menu(whatsapp, tree):

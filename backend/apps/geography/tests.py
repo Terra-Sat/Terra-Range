@@ -16,14 +16,19 @@ from . import indicator_views, water_views
 from .map_export_views import _parse_feature_collection, _raster_dimensions, geotiff_export
 from .models import WardIndicator, WaterPoint
 from .services import (
+    NearbyPastureComparison,
+    NearbyPastureWard,
     PastureTrendPoint,
     WardPastureSummary,
+    compare_nearby_pasture,
     format_ward_pasture_summary,
     get_ward_pasture_summary,
 )
 from .views import (
     _build_monthly_series,
+    _build_management_report_prompt,
     _generate_trend_report,
+    _nearby_pasture_report_section,
     _report_factor_analysis,
     _report_map_svg,
     trend_report_poc,
@@ -331,6 +336,44 @@ class ReportMonthlyAggregationTests(TestCase):
 
 
 class OpenRouterReportTests(SimpleTestCase):
+    def test_management_prompt_translates_indicators_and_limits_recommendations(self):
+        prompt = _build_management_report_prompt(
+            "vci",
+            "WARD-A",
+            [{"month": "2024-01", "value": 40.0}],
+            [],
+            {},
+            None,
+            None,
+            {"nearby_pasture": {"better_wards": [{"name": "Maikona"}]}},
+        )
+
+        self.assertIn("vegetation condition compared with its seasonal historical range", prompt)
+        self.assertIn("Translate VCI", prompt)
+        self.assertIn("Never tell people to travel or move livestock", prompt)
+        self.assertIn("server will append the verified list", prompt)
+
+    def test_fallback_management_report_starts_with_a_plain_language_interpretation(self):
+        series = [
+            {"month": "2024-01", "value": 65.0},
+            {"month": "2024-02", "value": 48.0},
+        ]
+
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": ""}):
+            report = _generate_trend_report(
+                "pasture_health",
+                "WARD-A",
+                series,
+                {},
+                "2024-01-01",
+                "2024-02-29",
+                {"summary": "Mixed signals.", "factors": [], "tasks": [], "limitations": []},
+            )
+
+        self.assertIn("### In plain language", report)
+        self.assertIn("grazing conditions in ward WARD-A may be worsening", report)
+        self.assertIn("This is not a field check.", report)
+
     def test_slow_provider_logs_timeout_and_returns_fallback_report(self):
         series = [{"month": "2023-01", "value": 10.0}]
 
@@ -388,6 +431,72 @@ class TrendReportMapScopeTests(SimpleTestCase):
 
 
 class TrendReportContractTests(TestCase):
+    def test_report_contains_deterministic_nearby_wards(self):
+        request = RequestFactory().get(
+            "/api/v1/boundaries/trend-report/?indicator=pasture_health&ward_code=WARD-A"
+            "&start_date=2024-01-01&end_date=2024-02-29&months=12"
+        )
+        for month, vci in ((1, 50.0), (2, 60.0)):
+            period = date(2024, month, 1)
+            WardIndicator.objects.create(
+                ward_code="WARD-A",
+                indicator="vci",
+                period_start=period,
+                value=vci,
+                source="test",
+                methodology_version="test",
+            )
+            WardIndicator.objects.create(
+                ward_code="WARD-A",
+                indicator="ndvi",
+                period_start=period,
+                value=0.6,
+                source="test",
+                methodology_version="test",
+            )
+            WardIndicator.objects.create(
+                ward_code="WARD-A",
+                indicator="rain_pon3",
+                period_start=period,
+                value=100.0,
+                source="test",
+                methodology_version="test",
+            )
+        for indicator, value in (("vci", 80.0), ("ndvi", 0.8), ("rain_pon3", 100.0)):
+            WardIndicator.objects.create(
+                ward_code="WARD-B",
+                indicator=indicator,
+                period_start=date(2024, 2, 1),
+                value=value,
+                source="test",
+                methodology_version="test",
+            )
+
+        with patch(
+            "apps.geography.services._nearby_ward_boundaries",
+            return_value=[("WARD-B", "Maikona", 7.4)],
+        ), patch("apps.geography.views._generate_trend_report", return_value="Plain report"), \
+             patch("apps.geography.views._report_map_svg", return_value=""):
+            response = trend_report_poc(request)
+
+        self.assertEqual(response.status_code, 200)
+        body = json.loads(response.content)
+        self.assertEqual(body["nearby_pasture"]["better_wards"][0]["name"], "Maikona")
+        self.assertIn("Maikona", body["management_report"])
+        self.assertIn("Check pasture, water, route safety and local access", body["management_report"])
+
+    def test_nearby_pasture_report_section_is_explicit_and_cautious(self):
+        section = _nearby_pasture_report_section({
+            "period": "2024-03",
+            "compared_wards": 1,
+            "better_wards": [{"name": "Maikona", "distance_km": 7.4}],
+        })
+
+        self.assertIn("Maikona", section)
+        self.assertIn("within 20 km", section)
+        self.assertIn("not confirmed grazing conditions", section)
+        self.assertIn("route safety and local access", section)
+
     def test_post_without_body_returns_actionable_error_and_logs_warning(self):
         req = RequestFactory().generic(
             "POST",
@@ -572,6 +681,45 @@ class WardPastureSummaryTests(TestCase):
         self.assertEqual(result.direction, "up")
         self.assertEqual(result.latest.data_coverage_percent, 70.0)
 
+    def test_summary_end_date_excludes_future_observations(self):
+        self.add_indicator("WARD-A", "vci", date(2024, 1, 1), 55.0)
+        self.add_indicator("WARD-A", "vci", date(2024, 2, 1), 65.0)
+
+        result = get_ward_pasture_summary("WARD-A", end_date=date(2024, 1, 31))
+
+        self.assertEqual([point.month for point in result.series], ["2024-01"])
+        self.assertEqual(result.latest.value, 52.75)
+
+    @patch("apps.geography.services._nearby_ward_boundaries")
+    def test_nearby_recommendations_compare_only_same_month_scores(self, boundaries):
+        boundaries.return_value = [
+            ("WARD-B", "Better ward", 4.2),
+            ("WARD-C", "Lower ward", 9.0),
+            ("WARD-D", "No data ward", 12.0),
+            ("WARD-E", "Incomplete data ward", 14.0),
+        ]
+        for month, vci in ((1, 50.0), (2, 60.0)):
+            period = date(2024, month, 1)
+            self.add_indicator("WARD-A", "vci", period, vci, 0.8)
+            self.add_indicator("WARD-A", "ndvi", period, 0.6, 0.8)
+            self.add_indicator("WARD-A", "rain_pon3", period, 100.0)
+        self.add_indicator("WARD-B", "vci", date(2024, 1, 1), 100.0)
+        self.add_indicator("WARD-B", "vci", date(2024, 2, 1), 80.0)
+        self.add_indicator("WARD-B", "ndvi", date(2024, 2, 1), 0.8)
+        self.add_indicator("WARD-B", "rain_pon3", date(2024, 2, 1), 100.0)
+        self.add_indicator("WARD-C", "vci", date(2024, 2, 1), 40.0)
+        self.add_indicator("WARD-C", "ndvi", date(2024, 2, 1), 0.3)
+        self.add_indicator("WARD-C", "rain_pon3", date(2024, 2, 1), 50.0)
+        self.add_indicator("WARD-E", "vci", date(2024, 2, 1), 100.0)
+
+        selected = get_ward_pasture_summary("WARD-A")
+        comparison = compare_nearby_pasture(selected)
+
+        self.assertEqual(comparison.period, "2024-02")
+        self.assertEqual(comparison.compared_wards, 2)
+        self.assertEqual([ward.ward_code for ward in comparison.better_wards], ["WARD-B"])
+        self.assertEqual(comparison.better_wards[0].distance_km, 4.2)
+
     def test_no_rows_for_the_selected_ward_does_not_fall_back_to_other_wards(self):
         self.add_indicator("WARD-B", "vci", date(2024, 3, 1), 70.0, 0.9)
         self.add_indicator("WARD-B", "vci", date(2024, 4, 1), 75.0, 0.9)
@@ -642,10 +790,9 @@ class PastureSummaryFormattingTests(SimpleTestCase):
         call = session.post.call_args
         self.assertEqual(call.args[0], "https://openrouter.ai/api/v1/chat/completions")
         self.assertEqual(call.kwargs["json"]["model"], "openrouter/free")
-        self.assertIn("The pasture signal is improving", text)
-        self.assertIn("Latest score 70.5/100 (2024-03)", text)
-        self.assertIn("change +9.2 points since 2024-02", text)
-        self.assertIn("data coverage 70%", text)
+        self.assertIn("The pasture signal is improving over recent months.", text)
+        self.assertIn("not a field assessment.", text)
+        self.assertNotIn("Latest score", text)
 
     def test_missing_key_uses_deterministic_text_without_calling_openrouter(self):
         session = MagicMock()
@@ -658,8 +805,8 @@ class PastureSummaryFormattingTests(SimpleTestCase):
         )
 
         session.post.assert_not_called()
-        self.assertIn("Latest score 70.5/100 (2024-03)", text)
-        self.assertIn("improved 9.2 points since 2024-02", text)
+        self.assertIn("may be improving", text)
+        self.assertIn("not a field assessment", text)
 
     def test_openrouter_failure_falls_back_to_deterministic_text(self):
         import requests
@@ -675,8 +822,8 @@ class PastureSummaryFormattingTests(SimpleTestCase):
                 session=session,
             )
 
-        self.assertIn("Latest score 70.5/100 (2024-03)", text)
-        self.assertIn("improved 9.2 points since 2024-02", text)
+        self.assertIn("grazing conditions in Dukana may be improving", text)
+        self.assertIn("not a field assessment", text)
 
     def test_insufficient_data_never_calls_openrouter(self):
         session = MagicMock()
@@ -699,4 +846,24 @@ class PastureSummaryFormattingTests(SimpleTestCase):
         )
 
         session.post.assert_not_called()
-        self.assertIn("not enough monthly pasture data", text)
+        self.assertIn("only one month of satellite observations", text)
+
+    def test_plain_summary_names_only_data_supported_nearby_wards(self):
+        comparison = NearbyPastureComparison(
+            radius_km=20,
+            period="2024-03",
+            selected_score=70.5,
+            compared_wards=2,
+            better_wards=(NearbyPastureWard("W2", "Maikona", 7.4, 82.0),),
+        )
+
+        text = format_ward_pasture_summary(
+            self.summary,
+            ward_label="Dukana",
+            nearby=comparison,
+            api_key="",
+        )
+
+        self.assertIn("grazing conditions in Dukana may be improving", text)
+        self.assertIn("Maikona (about 7.4 km)", text)
+        self.assertIn("Check pasture, water and route access locally", text)
