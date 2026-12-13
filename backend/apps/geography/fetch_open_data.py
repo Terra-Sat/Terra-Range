@@ -186,7 +186,10 @@ def ee_series(ctx, rel, make, y0, y1, scale, cols, meta):
 
     def one(y):
         col = make(ee, y)
-        rows = col.map(lambda img: img.reduceRegions(collection=fc, reducer=ee.Reducer.mean(), scale=scale, tileScale=4)
+        reducer = ee.Reducer.mean()
+        if len(cols) == 1:
+            reducer = reducer.setOutputs(cols)
+        rows = col.map(lambda img: img.reduceRegions(collection=fc, reducer=reducer, scale=scale, tileScale=4)
                        .map(lambda f: f.set("date", img.get("date")).setGeometry(None))).flatten()
         return [x["properties"] for x in ee_get(rows)["features"]]
     with ThreadPoolExecutor(ctx.args.workers) as ex:
