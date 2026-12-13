@@ -12,6 +12,7 @@ urlpatterns = [
         ensure_csrf_cookie(TemplateView.as_view(template_name="index.html")),
         name="dashboard",
     ),
+    path("data/", TemplateView.as_view(template_name="data.html"), name="data-explorer"),
     path("admin/", admin.site.urls),
     path("api/v1/boundaries/", include("apps.geography.urls")),
     path("api/v1/boundaries/water/points/", water_views.points, name="boundary_water_points"),

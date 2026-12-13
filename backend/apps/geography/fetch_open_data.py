@@ -195,6 +195,8 @@ def ee_series(ctx, rel, make, y0, y1, scale, cols, meta):
     with ThreadPoolExecutor(ctx.args.workers) as ex:
         chunks = list(ex.map(one, range(y0, y1 + 1)))
     rows = sorted((r for c in chunks for r in c), key=lambda r: (r["code"], r["date"]))
+    if not any(r.get(col) is not None for r in rows for col in cols):
+        raise ValueError(f"{rel}: Earth Engine returned no populated values for {', '.join(cols)}")
     ctx.store.write(rel, to_csv(rows, ["code", "date"] + cols), meta)
     return f"{len(rows)} ward-periods, {y0}-{y1}"
 

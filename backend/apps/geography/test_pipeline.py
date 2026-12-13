@@ -7,10 +7,9 @@ import numpy as np
 from django.core.management import call_command
 from django.test import RequestFactory, TestCase
 
-from .. import indicator_logic as L
-from .. import indicator_views, stats_views, water_views
-from ..management.commands import update_gee as G
-from ..models import IngestRun, WardIndicator, WardStat, WaterPoint
+from . import data_views, indicator_logic as L, indicator_views, stats_views, water_views
+from .management.commands import update_gee as G
+from .models import ClimateIndex, IngestRun, WardIndicator, WardStat, WaterPoint
 
 META = {"W1": ("C1", 100.0), "W2": ("C1", 300.0), "W3": ("C2", 100.0)}
 rf = RequestFactory()
@@ -142,3 +141,72 @@ class Api(TestCase):
     def test_data_quality_reports_last_period_with_data(self):
         q = {r["indicator"]: r for r in body(stats_views.data_quality(rf.get("/")))["indicators"]}
         self.assertEqual(q["vci3"]["last"], "2026-10-16"); self.assertEqual(q["vci3"]["last_with_data"], "2026-09-30")
+
+
+class DataExplorerApi(TestCase):
+    def setUp(self):
+        WardIndicator.objects.create(
+            ward_code="W1", indicator="rain_mm", period_start=dt.date(2026, 1, 1),
+            value=12.5, source="chirps", methodology_version="1",
+        )
+        ClimateIndex.store(
+            "wfp_food_prices_kenya_north", "prices.csv", "WFP",
+            b"date,admin1,admin2,market,market_id,latitude,longitude,category,commodity,commodity_id,unit,priceflag,pricetype,currency,price,usdprice\n"
+            b"2026-01-15,Eastern,Marsabit,Marsabit,1,2.3,37.9,cereals,Maize,2,KG,actual,Retail,KES,40,0.3\n"
+            b"2026-02-15,Eastern,Isiolo,Isiolo,2,0.3,37.5,cereals,Maize,2,KG,actual,Retail,KES,45,0.34\n",
+        )
+        ClimateIndex.store(
+            "oni_cpc", "oni.txt", "NOAA",
+            b"SEAS YR TOTAL ANOM\n DJF 2026 25.0 0.5\n",
+        )
+
+    def test_catalog_lists_database_collections(self):
+        response = data_views.data_explorer(rf.get("/"))
+        datasets = {item["id"]: item for item in body(response)["datasets"]}
+        self.assertEqual(datasets["indicators"]["records"], 1)
+        self.assertEqual(datasets["market_prices"]["records"], 2)
+
+    def test_market_prices_are_searchable_and_paginated(self):
+        response = data_views.data_explorer(
+            rf.get("/", {"dataset": "market_prices", "q": "Marsabit", "page_size": "1"})
+        )
+        payload = body(response)
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["rows"][0]["market"], "Marsabit")
+        self.assertIn("price", payload["columns"])
+
+    def test_csv_export_contains_all_filtered_market_rows(self):
+        response = data_views.data_explorer(
+            rf.get("/", {"dataset": "market_prices", "q": "Maize", "format": "csv"})
+        )
+        content = b"".join(response.streaming_content).decode()
+        self.assertIn("commodity", content.splitlines()[0])
+        self.assertEqual(len(content.splitlines()), 3)
+
+    def test_climate_indices_are_exposed_as_values(self):
+        response = data_views.data_explorer(rf.get("/", {"dataset": "climate_indices"}))
+        payload = body(response)
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["rows"][0]["index"], "ONI (CPC)")
+        self.assertEqual(payload["rows"][0]["value"], 0.5)
+
+    def test_indicator_values_are_paginated(self):
+        response = data_views.data_explorer(
+            rf.get("/", {"dataset": "indicators", "q": "rain_mm", "page_size": "1"})
+        )
+        payload = body(response)
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["rows"][0]["value"], 12.5)
+
+    def test_restricted_water_points_are_not_exposed(self):
+        WaterPoint.objects.create(
+            source="public-source", source_id="public", lat=2.3, lon=37.9,
+            ward_code="W1", kind="well", access_restriction="public",
+        )
+        WaterPoint.objects.create(
+            source="private-source", source_id="private", lat=2.3, lon=37.9,
+            ward_code="W1", kind="well", access_restriction="restricted",
+        )
+        payload = body(data_views.data_explorer(rf.get("/", {"dataset": "water_points"})))
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["rows"][0]["source_id"], "public")
