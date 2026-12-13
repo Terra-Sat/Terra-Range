@@ -204,5 +204,45 @@ def answer(recipient, raw_text):
         chosen = _match_by_name(children, text)
 
     if chosen is None:
+        resolved = resolve_name(recipient, raw_text)
+        if resolved is not None:
+            return resolved
         return FlowResult("location_invalid", _prompt(recipient, sorry=True))
     return _choose(recipient, chosen)
+
+
+def resolve_name(recipient, raw_text):
+    """Resolve a location name outside the numbered wizard flow.
+
+    Prefer an exact match, then a unique prefix or fragment. When a name belongs to
+    both a parent and a child (for example North Horr), descend into the parent so
+    the person can finish with the ward instead of guessing at the child's name.
+    """
+    text = normalise_text(raw_text)
+    if not text:
+        return None
+
+    active = Location.objects.filter(is_active=True)
+    exact = list(active.filter(search_name=text))
+    candidates = exact
+    if not candidates:
+        prefix = list(active.filter(search_name__startswith=text))
+        candidates = prefix
+    if not candidates and len(text) >= 3:
+        candidates = [node for node in active if text in node.search_name]
+
+    if not candidates:
+        return None
+
+    if len(candidates) > 1:
+        with_children = [node for node in candidates if _children(node)]
+        if len(with_children) == 1:
+            candidates = with_children
+
+    if len(candidates) != 1:
+        return None
+
+    node = candidates[0]
+    if _children(node):
+        return _choose(recipient, node)
+    return _finish(recipient, node)

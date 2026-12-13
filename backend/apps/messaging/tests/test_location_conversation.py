@@ -214,6 +214,21 @@ def test_status_before_a_location_is_set_points_to_the_location_keyword(tree):
     assert "Reply LOCATION" in last_body()
 
 
+def test_typing_a_location_name_starts_or_resumes_the_location_flow(tree):
+    join_and_confirm()
+    say("STATUS")
+    assert "Reply LOCATION" in last_body()
+
+    say("North Horr")
+    assert person().awaiting_location is True
+    assert person().location_cursor == tree["northhorr"]
+    assert "which ward" in last_body()
+
+    say("1")
+    assert person().location == tree["dukana"]
+    assert "registered for Dukana, North Horr, Marsabit" in last_body()
+
+
 def test_withdrawn_person_who_joins_again_keeps_their_location_and_is_not_asked(tree):
     join_and_confirm()
     say("1")

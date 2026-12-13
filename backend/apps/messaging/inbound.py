@@ -209,6 +209,19 @@ def handle_inbound_sms(msg, *, channel=Channel.SMS, provider=PROVIDER) -> Handle
                 step = location_flow.answer(recipient, msg.text)
                 outcome = step.outcome
                 flow_replies = [step.reply] if step.reply else []
+            elif recipient is not None and consented and intent == Intent.UNKNOWN:
+                step = location_flow.resolve_name(recipient, msg.text)
+                if step is not None:
+                    outcome = step.outcome
+                    flow_replies = [step.reply] if step.reply else []
+                else:
+                    result = apply_intent(
+                        recipient, intent,
+                        occurred_at=msg.occurred_at or timezone.now(),
+                        provider_event_id=msg.provider_event_id,
+                        channel=channel,
+                    )
+                    outcome, reply = result.outcome, result.reply
             elif recipient is not None:
                 result = apply_intent(
                     recipient, intent,
