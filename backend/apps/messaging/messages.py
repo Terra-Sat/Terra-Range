@@ -1,7 +1,10 @@
-"""Fixed SMS texts. Keep them GSM-7 safe (plain ASCII) and short.
+"""Fixed service replies. Keep SMS texts GSM-7 safe (plain ASCII) and short.
 
 Swahili texts are drafts and need review by a native speaker.
 """
+
+from apps.messaging.enums import Channel
+
 
 TEMPLATES = {
     "consent_prompt": {
@@ -22,9 +25,29 @@ TEMPLATES = {
     },
 }
 
+WHATSAPP_TEMPLATES = {
+    "consent_prompt": {
+        "en": "Terra Range: reply YES to get pasture and water alerts on WhatsApp. Reply STOP anytime to opt out, HELP for help.",
+        "sw": "Terra Range: jibu NDIYO kupokea tahadhari za malisho na maji kupitia WhatsApp. Jibu ACHA wakati wowote kujiondoa, MSAADA kwa usaidizi.",
+    },
+    "welcome": {
+        "en": "Terra Range: you are subscribed to pasture and water alerts on WhatsApp. Reply HELP for help or STOP to opt out.",
+        "sw": "Terra Range: umejiandikisha kupokea tahadhari za malisho na maji kupitia WhatsApp. Jibu MSAADA kwa usaidizi au ACHA kujiondoa.",
+    },
+    "stop_confirmation": {
+        "en": "Terra Range: you are unsubscribed from WhatsApp alerts and will get no more alerts on WhatsApp. Reply JOIN to subscribe again.",
+        "sw": "Terra Range: umejiondoa kwenye tahadhari za WhatsApp na hutapokea tahadhari zaidi kupitia WhatsApp. Jibu JIUNGE kujiandikisha tena.",
+    },
+    "help": {
+        "en": "Terra Range sends pasture and water alerts on WhatsApp. Reply JOIN to subscribe, YES to confirm, STOP to opt out.",
+        "sw": "Terra Range hutuma tahadhari za malisho na maji kupitia WhatsApp. Jibu JIUNGE kujiandikisha, NDIYO kuthibitisha, ACHA kujiondoa.",
+    },
+}
 
-def render(purpose, language="en"):
-    options = TEMPLATES[str(purpose)]
+
+def render(purpose, language="en", *, channel=Channel.SMS):
+    templates = WHATSAPP_TEMPLATES if channel == Channel.WHATSAPP else TEMPLATES
+    options = templates[str(purpose)]
     return options.get(language) or options["en"]
 
 

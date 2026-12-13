@@ -46,7 +46,8 @@ def send_advisory(recipient, body, *, reference="") -> SendOutcome:
 def send_transactional(*, purpose, phone, recipient=None, language="en", channel=Channel.SMS) -> SendOutcome:
     """Send one of the fixed replies (consent prompt, welcome, stop confirmation, help)."""
     return send_transactional_text(
-        purpose=purpose, body=render(purpose, language), phone=phone, recipient=recipient, channel=channel
+        purpose=purpose, body=render(purpose, language, channel=channel),
+        phone=phone, recipient=recipient, channel=channel,
     )
 
 

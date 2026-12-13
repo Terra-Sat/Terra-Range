@@ -232,6 +232,21 @@ def whatsapp(monkeypatch):
     monkeypatch.setattr(sending, "get_whatsapp_provider", lambda: FakeSmsProvider())
 
 
+def test_whatsapp_service_replies_name_whatsapp_channel(whatsapp, tree):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    consent_prompt = last_body()
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    welcome = FakeSmsProvider.outbox[1].body
+    say("HELP", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    help_reply = last_body()
+    say("STOP", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    stop_confirmation = last_body()
+
+    assert all("on WhatsApp" in body for body in (consent_prompt, welcome, help_reply))
+    assert all("SMS" not in body for body in (consent_prompt, welcome, help_reply, stop_confirmation))
+    assert "unsubscribed from WhatsApp alerts" in stop_confirmation
+
+
 def test_a_whatsapp_yes_grants_whatsapp_consent_only(whatsapp, tree):
     say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
