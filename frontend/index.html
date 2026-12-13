@@ -2955,11 +2955,17 @@
       }
       function getWardConflictOutlook(code) {
         const D = cur();
-        if (!D) return null;
-        const series = seriesFor("wards", code).filter((v) => v != null);
-        if (series.length < 2) return null;
-        const latest = Number(series[series.length - 1]);
-        const prev = Number(series[series.length - 2]);
+        if (!D || !["vci3", "rain_pon3"].includes(X.ind)) return null;
+        const values = seriesFor("wards", code);
+        const observations = D.periods
+          .map((period, index) => ({ period, value: values[index] }))
+          .filter((observation) => Number.isFinite(observation.value));
+        if (observations.length < 2) return null;
+        const latestObservation = observations[observations.length - 1];
+        const previousObservation = observations[observations.length - 2];
+        const latest = latestObservation.value;
+        const prev = previousObservation.value;
+        const series = observations.map((observation) => observation.value);
         const recentWindow = series.slice(-6);
         const base = recentWindow.reduce((sum, v) => sum + Number(v), 0) / recentWindow.length;
         const deterioration = Math.max(0, prev - latest);
@@ -2975,7 +2981,14 @@
           : deterioration > 0
             ? "Conditions are weakening from the prior period and the risk of resource competition is increasing."
             : "Conditions are broadly stable, though access and water-sharing tensions still warrant routine monitoring.";
-        return { score, level, summary };
+        return {
+          score,
+          level,
+          summary,
+          indicator: X.ind,
+          previousPeriod: previousObservation.period,
+          latestPeriod: latestObservation.period,
+        };
       }
 
       function renderCard() {
@@ -3049,20 +3062,28 @@
           }
 
           const conflict = getWardConflictOutlook(f.n.code);
-          if (conflict) {
-            const risk = document.createElement("details");
-            risk.className = "card-sec";
-            risk.open = true;
-            risk.innerHTML = `
-              <summary>Community & Conflict Outlook</summary>
+          const risk = document.createElement("details");
+          risk.className = "card-sec";
+          risk.open = true;
+          risk.innerHTML = `
+            <summary>Community & Conflict Outlook</summary>
+            ${conflict ? `
               <div class="card-metrics">
-                <div><strong>Risk score</strong>${conflict.score}/100</div>
+                <div><strong>Trend-based risk score</strong>${conflict.score}/100</div>
                 <div><strong>Level</strong>${conflict.level}</div>
+                <div><strong>Indicator</strong>${esc(IND[conflict.indicator].label)}</div>
+                <div><strong>Compared periods</strong>${esc(conflict.previousPeriod)} to ${esc(conflict.latestPeriod)}</div>
               </div>
               <p style="margin:8px 0 0;color:var(--muted);">${escapeHtml(conflict.summary)}</p>
-            `;
-            c.appendChild(risk);
-          }
+              <p style="margin:8px 0 0;color:var(--muted);font-size:11px;">This is a screening estimate from recent indicator trends, not a record of reported incidents or a forecast.</p>
+            ` : `
+              <p style="margin:0;color:var(--muted);">${["vci3", "rain_pon3"].includes(X.ind)
+                ? "Not enough valid indicator history for this ward to calculate an outlook; at least two periods are needed."
+                : "Select VCI, 3-month or Rainfall, % of normal (3-month) to calculate a trend-based outlook for this ward."}</p>
+              <p style="margin:8px 0 0;color:var(--muted);font-size:11px;">This is a screening estimate from recent indicator trends, not a record of reported incidents or a forecast.</p>
+            `}
+          `;
+          c.appendChild(risk);
         }
 
         const row = c.querySelector(".row");
@@ -4842,6 +4863,7 @@
           ctl.hidden = true;
           $("kpis").innerHTML = "";
           showDock(false);
+          if (S.sel?.level === "wards") renderCard();
           renderIndicatorLegendDetails();
           refresh();
           return;
@@ -4855,6 +4877,7 @@
           $("indSel").value = "";
           $("kpis").innerHTML = "";
           showDock(false);
+          if (S.sel?.level === "wards") renderCard();
           renderIndicatorLegendDetails();
           refresh();
           return;
@@ -4863,6 +4886,7 @@
           note.textContent = "No data yet. Run: python manage.py update_indicators";
           ctl.hidden = true;
           showDock(false);
+          if (S.sel?.level === "wards") renderCard();
           renderRangelandCondition();
           renderIndicatorLegendDetails();
           refresh();
@@ -4877,6 +4901,7 @@
         ctl.hidden = false;
         X.p = lastWithData();
         $("indT").max = cur().periods.length - 1;
+        if (S.sel?.level === "wards") renderCard();
         renderIndicatorLegendDetails();
         refresh();
         if (S.mapMode !== "single") void refreshMapComposition();
