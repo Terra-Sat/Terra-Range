@@ -4,10 +4,11 @@ import pytest
 
 from apps.messaging.consent import apply_intent
 from apps.messaging.core.keywords import Intent
-from apps.messaging.models import OutboundLog, Recipient
+from apps.messaging.enums import Channel, ConsentStatus
+from apps.messaging.models import Consent, OutboundLog, Recipient
 from apps.messaging.providers.base import SendResult
 from apps.messaging.providers.fake import FakeSmsProvider
-from apps.messaging.sending import send_advisory
+from apps.messaging.sending import send_advisory, send_whatsapp
 from django.utils import timezone
 
 pytestmark = pytest.mark.django_db
@@ -42,6 +43,21 @@ def test_stop_blocks_the_next_advisory(recipient):
     apply_intent(recipient, Intent.STOP, occurred_at=timezone.now())
     assert not send_advisory(recipient, "Pasture alert").sent
     assert FakeSmsProvider.outbox == []
+
+
+def test_whatsapp_advisory_formats_its_leading_label(recipient, monkeypatch):
+    monkeypatch.setattr("apps.messaging.sending.get_whatsapp_provider", lambda: FakeSmsProvider())
+    Consent.objects.create(
+        recipient=recipient,
+        channel=Channel.WHATSAPP,
+        status=ConsentStatus.ACTIVE,
+        policy_version="v1",
+    )
+
+    outcome = send_whatsapp(recipient, "Terra Range status: conditions are stable.")
+
+    assert outcome.sent
+    assert FakeSmsProvider.outbox[-1].body == "*Terra Range status:* conditions are stable."
 
 
 def test_provider_failure_is_logged_without_personal_data(recipient, caplog):

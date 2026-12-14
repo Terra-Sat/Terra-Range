@@ -6,7 +6,7 @@ from typing import Optional
 from apps.messaging.consent import can_send
 from apps.messaging.core.redact import mask_phone
 from apps.messaging.enums import Channel, DeliveryStatus, MessageClass, Purpose
-from apps.messaging.messages import render
+from apps.messaging.messages import format_whatsapp_message, render
 from apps.messaging.models import OutboundLog
 from apps.messaging.providers.base import SendRequest, SendResult
 from apps.messaging.providers.registry import get_sms_provider, get_whatsapp_provider
@@ -57,6 +57,8 @@ def send_transactional_text(*, purpose, body, phone, recipient=None, channel=Cha
     Only for replies inside a conversation the person started or consented to. Advisories must
     go through send_advisory() so the consent gate applies.
     """
+    if channel == Channel.WHATSAPP:
+        body = format_whatsapp_message(body, purpose)
     return _dispatch(
         recipient=recipient, phone=phone, body=body,
         message_class=MessageClass.TRANSACTIONAL, purpose=purpose, reference="", channel=channel,
@@ -69,6 +71,7 @@ def send_whatsapp(recipient, body, *, reference="") -> SendOutcome:
     if not decision.allowed:
         logger.info("whatsapp advisory suppressed reason=%s recipient=%s", decision.reason, recipient.id)
         return SendOutcome(False, reason=decision.reason)
+    body = format_whatsapp_message(body, Purpose.ADVISORY)
     return _dispatch(
         recipient=recipient,
         phone=recipient.phone,

@@ -1,6 +1,8 @@
 """Fixed service replies; localized copy needs review by fluent speakers before production."""
 
-from apps.messaging.enums import Channel
+import re
+
+from apps.messaging.enums import Channel, Purpose
 from apps.messaging.languages import WHATSAPP_LANGUAGES
 
 
@@ -25,12 +27,12 @@ TEMPLATES = {
 
 WHATSAPP_TEMPLATES = {
     "consent_prompt": {
-        "en": "Terra Range: reply YES to get pasture and water alerts on WhatsApp. After YES, we will guide you through ward setup and available commands. Reply STOP anytime to opt out, HELP for help.",
-        "sw": "Terra Range: jibu NDIYO kupokea tahadhari za malisho na maji kupitia WhatsApp. Baada ya NDIYO, tutakuongoza kuchagua wadi na kukuonyesha amri. Jibu ACHA wakati wowote kujiondoa, MSAADA kwa usaidizi.",
-        "ar": "Terra Range: أرسل نعم لتلقي تنبيهات المراعي والمياه عبر واتساب. بعد التأكيد سنرشدك لاختيار منطقتك ونعرض الأوامر المتاحة. أرسل إيقاف لإلغاء الاشتراك أو مساعدة للمساعدة.",
-        "am": "Terra Range: የግጦሽና የውሃ ማሳወቂያዎችን በWhatsApp ለመቀበል አዎ ብለው ይመልሱ። ከዚያ በኋላ አካባቢዎን እንዲመርጡ እና ትዕዛዞችን እንመራዎታለን። ለመተው አቁም ይላኩ።",
-        "so": "Terra Range: ku jawaab HAA si aad WhatsApp uga hesho digniinaha daaqa iyo biyaha. Kadib waxaan kaa caawin doonaa doorashada deegaanka iyo amarada la heli karo. JOOJI si aad uga baxdo, CAAWIMAAD si aad u hesho caawimo.",
-        "om": "Terra Range: akeekkachiisa dheeraa fi bishaan WhatsApp irratti argachuuf EEYYEE jedhaa deebisaa. Sana booda naannoo filachuu fi ajajoota fayyadamuu irratti isin qajeelchina. Dhaabuuf DHAABI, gargaarsaaf GARGAARSA jedhaa ergaa.",
+        "en": "*Terra Range · WhatsApp*\n\nReply *YES* to receive pasture and water alerts. After confirming, we'll guide you through choosing your ward and using the commands.\n\nReply *STOP* to opt out or *HELP* for help.",
+        "sw": "*Terra Range · WhatsApp*\n\nJibu *NDIYO* kupokea tahadhari za malisho na maji. Baada ya kuthibitisha, tutakuongoza kuchagua wadi na kutumia amri.\n\nJibu *ACHA* kujiondoa au *MSAADA* kupata usaidizi.",
+        "ar": "*Terra Range · واتساب*\n\nأرسل *نعم* لتلقي تنبيهات المراعي والمياه. بعد التأكيد سنرشدك لاختيار منطقتك واستخدام الأوامر.\n\nأرسل *إيقاف* لإلغاء الاشتراك أو *مساعدة* للمساعدة.",
+        "am": "*Terra Range · WhatsApp*\n\nየግጦሽና የውሃ ማሳወቂያዎችን ለመቀበል *አዎ* ብለው ይመልሱ። ከዚያ በኋላ ወረዳዎን እንዲመርጡ እና ትዕዛዞችን እንዲጠቀሙ እንመራዎታለን።\n\nለመተው *አቁም* ይላኩ።",
+        "so": "*Terra Range · WhatsApp*\n\nKu jawaab *HAA* si aad u hesho digniinaha daaqa iyo biyaha. Marka aad xaqiijiso, waxaan kaa caawin doonaa doorashada deegaanka iyo isticmaalka amarada.\n\n*JOOJI* u dir si aad uga baxdo ama *CAAWIMAAD* si aad caawimo u hesho.",
+        "om": "*Terra Range · WhatsApp*\n\nAkeekkachiisa dheeraa fi bishaan argachuuf *EEYYEE* jedhaa deebisaa. Erga mirkaneessitanii booda naannoo filachuu fi ajajoota fayyadamuu irratti isin qajeelchina.\n\nBa'uuf *DHAABI*, gargaarsaaf *GARGAARSA* ergaa.",
     },
     "welcome": {
         "en": "Terra Range: you are subscribed to pasture and water alerts on WhatsApp.",
@@ -41,12 +43,12 @@ WHATSAPP_TEMPLATES = {
         "om": "Terra Range: akeekkachiisa dheeraa fi bishaan WhatsApp irratti argachuuf galmooftaniittu.",
     },
     "stop_confirmation": {
-        "en": "Terra Range: you are unsubscribed from WhatsApp alerts and will get no more alerts on WhatsApp. Reply JOIN to subscribe again.",
-        "sw": "Terra Range: umejiondoa kwenye tahadhari za WhatsApp na hutapokea tahadhari zaidi kupitia WhatsApp. Jibu JIUNGE kujiandikisha tena.",
-        "ar": "Terra Range: ألغيت اشتراكك في تنبيهات واتساب ولن تصلك تنبيهات أخرى. أرسل انضمام للاشتراك مجددًا.",
-        "am": "Terra Range: ከWhatsApp ማሳወቂያዎች ወጥተዋል፤ ተጨማሪ ማሳወቂያ አይደርስዎትም። እንደገና ለመመዝገብ JOIN ይላኩ።",
-        "so": "Terra Range: waad ka baxday digniinaha WhatsApp mana heli doontid digniino kale. JOIN ku noqo si aad mar kale isu diiwaangeliso.",
-        "om": "Terra Range: akeekkachiisa WhatsApp irraa baataniittu; akeekkachiisni biraa isin hin ga'u. Deebi'anii galmaa'uuf JOIN ergaa.",
+        "en": "Terra Range: you are unsubscribed from WhatsApp alerts and will get no more alerts. Reply *JOIN* to subscribe again.",
+        "sw": "Terra Range: umejiondoa kwenye tahadhari za WhatsApp na hutapokea tahadhari zaidi. Jibu *JIUNGE* kujiandikisha tena.",
+        "ar": "Terra Range: ألغيت اشتراكك في تنبيهات واتساب ولن تصلك تنبيهات أخرى. أرسل *انضمام* للاشتراك مجددًا.",
+        "am": "Terra Range: ከWhatsApp ማሳወቂያዎች ወጥተዋል፤ ተጨማሪ ማሳወቂያ አይደርስዎትም። እንደገና ለመመዝገብ *JOIN* ይላኩ።",
+        "so": "Terra Range: waad ka baxday digniinaha WhatsApp mana heli doontid digniino kale. *JOIN* ku noqo si aad mar kale isu diiwaangeliso.",
+        "om": "Terra Range: akeekkachiisa WhatsApp irraa baataniittu; akeekkachiisni biraa isin hin ga'u. Deebi'anii galmaa'uuf *JOIN* ergaa.",
     },
     "help": {
         "en": "Terra Range sends pasture and water alerts on WhatsApp. Help:",
@@ -60,36 +62,76 @@ WHATSAPP_TEMPLATES = {
 
 _WHATSAPP_COMMAND_GUIDE = {
     "en": (
-        "Commands: MENU (show this guide), TREND (pasture summary), "
-        "LOCATION (choose or change ward), STATUS (service status), "
-        "HELP (this guide), STOP (unsubscribe). To rejoin, send JOIN then YES. "
-        "Send LANGUAGE to change language. During ward selection, reply with an option number, MORE or BACK."
+        "*Commands*\n"
+        "• *MENU* — show this guide\n"
+        "• *TREND* — pasture summary\n"
+        "• *LOCATION* — choose or change ward\n"
+        "• *STATUS* — service status\n"
+        "• *HELP* — show this guide\n"
+        "• *STOP* — unsubscribe\n\n"
+        "*Change language:* send *LANGUAGE*.\n"
+        "*Rejoin:* send *JOIN*, then *YES*.\n"
+        "*During ward setup:* reply with a number, *MORE* or *BACK*."
     ),
     "sw": (
-        "Amri: MENYU (mwongozo huu), MALISHO (muhtasari wa malisho), "
-        "ENEO (chagua au badilisha wadi), HALI (hali ya huduma), "
-        "MSAADA (mwongozo huu), ACHA (jiondoe). Kujiunga tena, tuma JIUNGE kisha NDIYO. "
-        "Tuma LUGHA kubadilisha lugha. Unapochagua wadi, jibu nambari, ZAIDI au NYUMA."
+        "*Amri*\n"
+        "• *MENYU* — onyesha mwongozo huu\n"
+        "• *MALISHO* — muhtasari wa malisho\n"
+        "• *ENEO* — chagua au badilisha wadi\n"
+        "• *HALI* — hali ya huduma\n"
+        "• *MSAADA* — onyesha mwongozo huu\n"
+        "• *ACHA* — jiondoe\n\n"
+        "*Badilisha lugha:* tuma *LUGHA*.\n"
+        "*Jiunge tena:* tuma *JIUNGE*, kisha *NDIYO*.\n"
+        "*Unapochagua wadi:* jibu nambari, *ZAIDI* au *NYUMA*."
     ),
     "ar": (
-        "الأوامر: قائمة (هذا الدليل)، اتجاه (ملخص المراعي)، موقع (اختيار أو تغيير المنطقة)، "
-        "حالة (حالة الخدمة)، مساعدة (هذا الدليل)، إيقاف (إلغاء الاشتراك). "
-        "للانضمام مجددًا أرسل JOIN ثم نعم. أرسل لغة لتغيير اللغة. أثناء اختيار المنطقة أرسل رقمًا أو المزيد أو رجوع."
+        "*الأوامر*\n"
+        "• *قائمة* — عرض هذا الدليل\n"
+        "• *اتجاه* — ملخص المراعي\n"
+        "• *موقع* — اختيار المنطقة أو تغييرها\n"
+        "• *حالة* — حالة الخدمة\n"
+        "• *مساعدة* — عرض هذا الدليل\n"
+        "• *إيقاف* — إلغاء الاشتراك\n\n"
+        "*تغيير اللغة:* أرسل *لغة*.\n"
+        "*للانضمام مجددًا:* أرسل *انضمام*، ثم *نعم*.\n"
+        "*أثناء اختيار المنطقة:* أرسل رقمًا أو *المزيد* أو *رجوع*."
     ),
     "am": (
-        "ትዕዛዞች: ምናሌ (ይህ መመሪያ)፣ አዝማሚያ (የግጦሽ ማጠቃለያ)፣ አካባቢ (አካባቢ ለመምረጥ/ለመቀየር)፣ "
-        "ሁኔታ (የአገልግሎት ሁኔታ)፣ እርዳታ፣ አቁም (ለመውጣት)። ቋንቋ ለመቀየር ቋንቋ ይላኩ። "
-        "እንደገና ለመመዝገብ JOIN ከዚያ አዎ ይላኩ። አካባቢ ሲመርጡ ቁጥር፣ ተጨማሪ ወይም ተመለስ ይላኩ።"
+        "*ትዕዛዞች*\n"
+        "• *ምናሌ* — ይህን መመሪያ አሳይ\n"
+        "• *አዝማሚያ* — የግጦሽ ማጠቃለያ\n"
+        "• *አካባቢ* — አካባቢ ምረጥ ወይም ቀይር\n"
+        "• *ሁኔታ* — የአገልግሎት ሁኔታ\n"
+        "• *እርዳታ* — ይህን መመሪያ አሳይ\n"
+        "• *አቁም* — ደንበኝነት ለማቋረጥ\n\n"
+        "*ቋንቋ ለመቀየር:* *ቋንቋ* ይላኩ።\n"
+        "*እንደገና ለመመዝገብ:* *JOIN*፣ ከዚያ *አዎ* ይላኩ።\n"
+        "*አካባቢ ሲመርጡ:* ቁጥር፣ *ተጨማሪ* ወይም *ተመለስ* ይላኩ።"
     ),
     "so": (
-        "Amarrada: LIIS (hagahan), ISBEDDEL (soo koobidda daaqa), GOOBTA (door/beddel deegaan), "
-        "XAALAD (xaaladda adeegga), CAAWIMAAD, JOOJI (ka bax). Luuqadda ku beddel LUQAD. Dib isu diiwaangeli JOIN kadib HAA. "
-        "Markaad deegaan dooranayso, ku jawaab lambar, BADAN ama DIB U NOQO."
+        "*Amarrada*\n"
+        "• *LIIS* — muuji hagahan\n"
+        "• *ISBEDDEL* — soo koobidda daaqa\n"
+        "• *GOOBTA* — dooro ama beddel deegaan\n"
+        "• *XAALAD* — xaaladda adeegga\n"
+        "• *CAAWIMAAD* — muuji hagahan\n"
+        "• *JOOJI* — ka bax\n\n"
+        "*Luuqadda beddel:* dir *LUQAD*.\n"
+        "*Dib isu diiwaangeli:* dir *JOIN*, kadib *HAA*.\n"
+        "*Markaad deegaan dooranayso:* ku jawaab lambar, *BADAN* ama *DIB U NOQO*."
     ),
     "om": (
-        "Ajajoota: TARTIIBA (qajeelfama kana), JIJJIRAMA (cuunfaa dheeraa), BAKKA (naannoo filadhu/jijjiiri), "
-        "HAALA (haala tajaajilaa), GARGAARSA, DHAABI (ba'i). Afaan jijjiiruuf AFAAN ergaa. Deebi'anii galmaa'uuf JOIN booda EEYYEE ergaa. "
-        "Naannoo yeroo filattan lakkoofsa, DABALATA ykn DEEBI I ergaa."
+        "*Ajajoota*\n"
+        "• *TARTIIBA* — qajeelfama kana agarsiisi\n"
+        "• *JIJJIRAMA* — cuunfaa dheeraa\n"
+        "• *BAKKA* — naannoo filadhu ykn jijjiiri\n"
+        "• *HAALA* — haala tajaajilaa\n"
+        "• *GARGAARSA* — qajeelfama kana agarsiisi\n"
+        "• *DHAABI* — ba'i\n\n"
+        "*Afaan jijjiiruuf:* *AFAAN* ergaa.\n"
+        "*Deebi'anii galmaa'uuf:* *JOIN*, achiis *EEYYEE* ergaa.\n"
+        "*Naannoo yeroo filattan:* lakkoofsa, *DABALATA* ykn *DEEBI I* ergaa."
     ),
 }
 
@@ -98,6 +140,8 @@ def render(purpose, language="en", *, channel=Channel.SMS):
     templates = WHATSAPP_TEMPLATES if channel == Channel.WHATSAPP else TEMPLATES
     options = templates[str(purpose)]
     text = options.get(language) or options["en"]
+    if channel == Channel.WHATSAPP:
+        text = text.replace("Terra Range:", "*Terra Range:*", 1)
     if channel == Channel.WHATSAPP and str(purpose) in {"welcome", "help"}:
         text = f"{text}\n\n{_whatsapp_command_guide(language)}"
     return text
@@ -109,26 +153,26 @@ def _whatsapp_command_guide(language):
 
 def render_whatsapp_language_prompt():
     names = "\n".join(
-        f"{number}. {label}"
+        f"*{number}.* {label}"
         for number, (_, label) in enumerate(WHATSAPP_LANGUAGES, start=1)
     )
     return (
-        "Choose language / Chagua lugha / اختر اللغة / ቋንቋ ይምረጡ / "
-        "Dooro luqad / Afaan filadhu:\n"
+        "*Choose your WhatsApp language*\n"
+        "Chagua lugha / اختر اللغة / ቋንቋ ይምረጡ / Dooro luqad / Afaan filadhu:\n\n"
         f"{names}\n"
-        "Reply with a number (1-6). Reply STOP to cancel."
+        "\nReply with a number (1-6).\nSend *STOP* to cancel."
     )
 
 
 def render_whatsapp_language_saved(language):
     return {
-        "en": "Terra Range: WhatsApp language updated.",
-        "sw": "Terra Range: lugha ya WhatsApp imebadilishwa.",
-        "ar": "Terra Range: تم تغيير لغة واتساب.",
-        "am": "Terra Range: የWhatsApp ቋንቋ ተቀይሯል።",
-        "so": "Terra Range: luuqadda WhatsApp waa la beddelay.",
-        "om": "Terra Range: afaan WhatsApp jijjiirameera.",
-    }.get(language, "Terra Range: WhatsApp language updated.")
+        "en": "*Terra Range:* WhatsApp language updated.",
+        "sw": "*Terra Range:* lugha ya WhatsApp imebadilishwa.",
+        "ar": "*Terra Range:* تم تغيير لغة واتساب.",
+        "am": "*Terra Range:* የWhatsApp ቋንቋ ተቀይሯል።",
+        "so": "*Terra Range:* luuqadda WhatsApp waa la beddelay.",
+        "om": "*Terra Range:* afaan WhatsApp jijjiirameera.",
+    }.get(language, "*Terra Range:* WhatsApp language updated.")
 
 
 # --- Location conversation (dynamic text: the options come from the Location tree) ---
@@ -230,10 +274,7 @@ def render_location_saved(language, label):
 
 _WHATSAPP_TEXT = {
     "en": {
-        "menu": (
-            "Terra Range: selected ward: {label}. "
-            "Reply TREND for a pasture summary, LOCATION to change ward, or HELP."
-        ),
+        "menu": "*Your selected ward*\n{label}\n\nChoose a command below:",
         "ward_required": (
             "Terra Range: please select a ward before requesting pasture summaries. "
             "Reply LOCATION to choose a ward."
@@ -242,10 +283,7 @@ _WHATSAPP_TEXT = {
         "summary_unavailable": "Terra Range: pasture summaries are temporarily unavailable. Please try again later.",
     },
     "sw": {
-        "menu": (
-            "Terra Range: wadi uliyochagua: {label}. "
-            "Jibu TREND kwa muhtasari wa malisho, ENEO kubadilisha wadi, au MSAADA."
-        ),
+        "menu": "*Wadi uliyochagua*\n{label}\n\nChagua amri hapa chini:",
         "ward_required": (
             "Terra Range: tafadhali chagua wadi kabla ya kuomba muhtasari wa malisho. "
             "Jibu ENEO kuchagua wadi."
@@ -254,25 +292,25 @@ _WHATSAPP_TEXT = {
         "summary_unavailable": "Terra Range: muhtasari wa malisho haupatikani kwa sasa. Tafadhali jaribu tena baadaye.",
     },
     "ar": {
-        "menu": "Terra Range: الحي المحدد: {label}. أرسل اتجاه لملخص المراعي أو موقع لتغيير المنطقة أو قائمة لعرض الأوامر.",
+        "menu": "*الحي المحدد*\n{label}\n\nاختر أمرًا من القائمة:",
         "ward_required": "Terra Range: اختر حيًا قبل طلب ملخص المراعي. أرسل موقع لاختيار منطقة.",
         "locations_unavailable": "Terra Range: اختيار المنطقة غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.",
         "summary_unavailable": "Terra Range: ملخص المراعي غير متاح مؤقتًا. حاول مرة أخرى لاحقًا.",
     },
     "am": {
-        "menu": "Terra Range: የተመረጠው ወረዳ: {label}. ለግጦሽ ማጠቃለያ አዝማሚያ፣ አካባቢ ለመቀየር ወይም ምናሌ ይላኩ።",
+        "menu": "*የተመረጠው ወረዳ*\n{label}\n\nከታች ያለውን ትዕዛዝ ይምረጡ:",
         "ward_required": "Terra Range: የግጦሽ ማጠቃለያ ከመጠየቅዎ በፊት ወረዳ ይምረጡ። አካባቢ ይላኩ።",
         "locations_unavailable": "Terra Range: የአካባቢ ምርጫ ለጊዜው አይገኝም። ቆይተው እንደገና ይሞክሩ።",
         "summary_unavailable": "Terra Range: የግጦሽ ማጠቃለያ ለጊዜው አይገኝም። ቆይተው እንደገና ይሞክሩ።",
     },
     "so": {
-        "menu": "Terra Range: deegaanka la doortay: {label}. ISBEDDEL u dir soo koobidda daaqa, GOOBTA si aad u beddesho, ama LIIS.",
+        "menu": "*Deegaanka aad dooratay*\n{label}\n\nDooro amar hoose:",
         "ward_required": "Terra Range: dooro waax ka hor intaadan codsan soo koobid. GOOBTA u dir si aad deegaan u doorato.",
         "locations_unavailable": "Terra Range: doorashada deegaanka hadda ma shaqaynayso. Mar kale isku day.",
         "summary_unavailable": "Terra Range: soo koobidda daaqa hadda lama heli karo. Mar kale isku day.",
     },
     "om": {
-        "menu": "Terra Range: ganda filatame: {label}. JIJJIRAMA cuunfaa dheeraaf, BAKKA jijjiiruuf, ykn TARTIIBA ergaa.",
+        "menu": "*Ganda filattan*\n{label}\n\nAjaja armaan gadii keessaa filadhaa:",
         "ward_required": "Terra Range: cuunfaa dheeraa gaafachuu dura ganda filadhaa. BAKKA ergaa.",
         "locations_unavailable": "Terra Range: filannoon naannoo yeroo ammaa hin jiru. Booda irra deebi'aa yaalaa.",
         "summary_unavailable": "Terra Range: cuunfaan dheeraa yeroo ammaa hin jiru. Booda irra deebi'aa yaalaa.",
@@ -374,3 +412,27 @@ def render_whatsapp_status_report(
         direction=labels[direction],
         delta=delta,
     )
+
+
+def format_whatsapp_message(body, purpose):
+    """Apply WhatsApp emphasis to generated content without changing SMS text."""
+    if purpose == Purpose.LOCATION_PROMPT:
+        formatted = []
+        for line in body.splitlines():
+            if line.startswith("Terra Range:"):
+                line = f"*{line}*"
+            else:
+                match = re.match(r"^(\d+)\.\s+(.*)$", line)
+                if match:
+                    line = f"*{match.group(1)}.* {match.group(2)}"
+            formatted.append(line)
+        return "\n".join(formatted)
+
+    if purpose == Purpose.ADVISORY:
+        lines = body.splitlines()
+        if lines and not lines[0].startswith("*"):
+            match = re.match(r"^([^:\n]{1,60}:)(.*)$", lines[0])
+            if match:
+                lines[0] = f"*{match.group(1)}*{match.group(2)}"
+        return "\n".join(lines)
+    return body
