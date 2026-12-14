@@ -2648,13 +2648,43 @@
       }
       function waterPointsInScope() {
         if (!S.feats.wards) return S.water;
-        const wardCodes = new Set(visible("wards").map((feature) => feature.n.code));
+        const wards = visible("wards");
+        const wardCodes = new Set(wards.map((feature) => String(feature.n.code)));
         return S.water.filter((feature) => {
           const ward = feature.properties?.ward;
-          // Some imported public sources have coordinates but no ward assignment.
-          // Keep those visible; an empty/missing ward must not make the point vanish.
-          return ward == null || ward === "" || wardCodes.has(String(ward));
+          if (ward != null && ward !== "") return wardCodes.has(String(ward));
+          const coordinates = feature.geometry?.coordinates;
+          if (!Array.isArray(coordinates) || coordinates.length < 2) return false;
+          const point = [Number(coordinates[0]), Number(coordinates[1])];
+          return point.every(Number.isFinite) && wards.some((boundary) => pointInGeometry(point, boundary.geometry));
         });
+      }
+      function pointInGeometry(point, geometry) {
+        if (!geometry) return false;
+        const onSegment = (p, a, b) => {
+          const cross = (p[1] - a[1]) * (b[0] - a[0]) - (p[0] - a[0]) * (b[1] - a[1]);
+          if (Math.abs(cross) > 1e-10) return false;
+          return p[0] >= Math.min(a[0], b[0]) - 1e-10 && p[0] <= Math.max(a[0], b[0]) + 1e-10 &&
+            p[1] >= Math.min(a[1], b[1]) - 1e-10 && p[1] <= Math.max(a[1], b[1]) + 1e-10;
+        };
+        const inRing = (ring) => {
+          let inside = false;
+          for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+            const a = ring[j], b = ring[i];
+            if (!Array.isArray(a) || !Array.isArray(b)) continue;
+            if (onSegment(point, a, b)) return "boundary";
+            if ((a[1] > point[1]) !== (b[1] > point[1]) &&
+                point[0] < ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+          }
+          return inside ? "inside" : "outside";
+        };
+        const inPolygon = (rings) => {
+          if (!Array.isArray(rings) || !rings.length || inRing(rings[0]) === "outside") return false;
+          return !rings.slice(1).some((hole) => inRing(hole) === "inside");
+        };
+        if (geometry.type === "Polygon") return inPolygon(geometry.coordinates);
+        if (geometry.type === "MultiPolygon") return geometry.coordinates.some(inPolygon);
+        return false;
       }
       async function loadWaterPoints() {
         try {
