@@ -6,6 +6,7 @@ import pytest
 from apps.messaging import sending
 from apps.messaging.enums import Channel, ConsentStatus, DeliveryStatus, MessageClass, Purpose
 from apps.messaging.inbound import handle_delivery_report, handle_inbound_sms
+from apps.messaging.messages import render
 from apps.messaging.models import Consent, ConsentEvent, OutboundLog, Recipient
 from apps.messaging.providers.base import InboundMessage, StatusEvent
 from apps.messaging.providers.fake import FakeSmsProvider
@@ -73,7 +74,10 @@ def test_sms_trend_returns_the_selected_wards_summary_for_each_request(tree, mon
         assert selected_recipient.ward_code == "W-DUKANA"
         return "Pasture trend summary for Dukana."
 
-    monkeypatch.setattr("apps.messaging.inbound._pasture_trend_reply", summary_reply)
+    monkeypatch.setattr(
+        "apps.messaging.inbound._pasture_trend_reply",
+        lambda selected_recipient, channel=Channel.SMS: summary_reply(selected_recipient),
+    )
     sent_before_requests = len(FakeSmsProvider.outbox)
 
     say("TREND")
@@ -249,15 +253,18 @@ def whatsapp(monkeypatch):
 
 def test_whatsapp_service_replies_name_whatsapp_channel(whatsapp, tree):
     say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    language_prompt = last_body()
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     consent_prompt = last_body()
     say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
-    welcome = FakeSmsProvider.outbox[1].body
+    welcome = last_body()
     say("HELP", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     help_reply = last_body()
     say("STOP", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     stop_confirmation = last_body()
 
     assert all("on WhatsApp" in body for body in (consent_prompt, welcome, help_reply))
+    assert "1. English" in language_prompt and "6. Afaan Oromoo" in language_prompt
     assert all("SMS" not in body for body in (consent_prompt, welcome, help_reply, stop_confirmation))
     assert "unsubscribed from WhatsApp alerts" in stop_confirmation
 
@@ -265,6 +272,7 @@ def test_whatsapp_service_replies_name_whatsapp_channel(whatsapp, tree):
 def test_a_whatsapp_yes_grants_whatsapp_consent_only(whatsapp, tree):
     say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     assert len(FakeSmsProvider.outbox) == 1
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     recipient = person()
     statuses = {c.channel: c.status for c in Consent.objects.filter(recipient=recipient)}
@@ -274,11 +282,84 @@ def test_a_whatsapp_yes_grants_whatsapp_consent_only(whatsapp, tree):
     assert "which county" in last_body()
     assert "Select by replying with its number" in last_body()
     assert "1. Marsabit" in last_body()
-    assert len(FakeSmsProvider.outbox) == 2
+    assert all(
+        command in last_body()
+        for command in ("MENU", "TREND", "LOCATION", "STATUS", "HELP", "STOP", "MORE", "BACK")
+    )
+    assert len(FakeSmsProvider.outbox) == 3
+
+
+def test_whatsapp_language_selection_is_channel_specific_and_reopenable(whatsapp, tree):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("3", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    recipient = person()
+    assert recipient.whatsapp_language == "ar"
+    assert recipient.language == "en"
+    assert "أرسل نعم" in last_body()
+
+    say("نعم", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert "المحافظة" in last_body()
+
+    say("LANGUAGE", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert "4. አማርኛ" in last_body()
+    say("4", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    recipient.refresh_from_db()
+    assert recipient.whatsapp_language == "am"
+    assert recipient.language == "en"
+    assert "ቋንቋ ተቀይሯል" in FakeSmsProvider.outbox[-2].body
+    assert "ካውንቲ" in last_body()
+
+
+@pytest.mark.parametrize(
+    "language,marker",
+    [
+        ("en", "Commands:"),
+        ("sw", "Amri:"),
+        ("ar", "الأوامر"),
+        ("am", "ትዕዛዞች"),
+        ("so", "Amarrada:"),
+        ("om", "Ajajoota:"),
+    ],
+)
+def test_whatsapp_help_is_localized_for_each_supported_language(language, marker):
+    assert marker in render(Purpose.HELP, language, channel=Channel.WHATSAPP)
+
+
+@pytest.mark.parametrize(
+    "number,language,marker",
+    [("5", "so", "ku jawaab HAA"), ("6", "om", "EEYYEE jedhaa deebisaa")],
+)
+def test_whatsapp_language_selector_supports_somali_and_oromo(
+    whatsapp, number, language, marker
+):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say(number, channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    assert person().whatsapp_language == language
+    assert marker in last_body()
+
+
+def test_whatsapp_join_prompt_previews_the_next_step_and_help_lists_commands(whatsapp, tree):
+    say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert "1. English" in last_body()
+
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    assert "After YES" in last_body()
+
+    say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("HELP", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+
+    assert all(
+        command in last_body()
+        for command in ("MENU", "TREND", "LOCATION", "STATUS", "HELP", "STOP", "JOIN", "YES", "MORE", "BACK")
+    )
 
 
 def test_whatsapp_yes_explains_when_location_options_are_not_loaded(whatsapp, db):
     say("JOIN", channel=Channel.WHATSAPP, provider="meta_whatsapp")
+    say("1", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     say("YES", channel=Channel.WHATSAPP, provider="meta_whatsapp")
 
     assert person().awaiting_location is False
@@ -322,7 +403,10 @@ def test_whatsapp_trend_command_builds_reply_for_the_saved_ward(whatsapp, tree, 
         assert selected_recipient.ward_code == "W-DUKANA"
         return "Pasture trend summary for Dukana."
 
-    monkeypatch.setattr("apps.messaging.inbound._pasture_trend_reply", summary_reply)
+    monkeypatch.setattr(
+        "apps.messaging.inbound._pasture_trend_reply",
+        lambda selected_recipient, channel=Channel.SMS: summary_reply(selected_recipient),
+    )
     say("MENU", channel=Channel.WHATSAPP, provider="meta_whatsapp")
     assert "selected ward: Dukana, North Horr, Marsabit" in last_body()
     assert "TREND" in last_body()

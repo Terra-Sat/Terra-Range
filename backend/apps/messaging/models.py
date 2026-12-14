@@ -13,6 +13,7 @@ from apps.messaging.enums import (
     Purpose,
     Source,
 )
+from apps.messaging.languages import WHATSAPP_LANGUAGE_CHOICES
 
 
 MAX_LOCATION_DEPTH = 8  # county -> sub-county -> ward leaves room for four more levels
@@ -102,11 +103,14 @@ class Recipient(models.Model):
     # location is set, and may hold a code with no Location row for recipients registered by hand.
     ward_code = models.CharField(max_length=64, blank=True, db_index=True)
     location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.PROTECT, related_name="recipients")
-    # State of the SMS location conversation. cursor = the node whose children are being asked (null = top level).
+    # State of the location conversation; cursor is the node whose children are being asked.
     awaiting_location = models.BooleanField(default=False)
+    awaiting_language = models.BooleanField(default=False)
     location_cursor = models.ForeignKey(Location, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     location_page = models.PositiveSmallIntegerField(default=0)
     language = models.CharField(max_length=8, default="en", choices=[("en", "English"), ("sw", "Kiswahili")])
+    # WhatsApp can use a separate language without changing the recipient's SMS preference.
+    whatsapp_language = models.CharField(max_length=8, default="en", choices=WHATSAPP_LANGUAGE_CHOICES)
     phone = models.CharField(max_length=16, unique=True)
     source = models.CharField(max_length=16, choices=Source.choices, default=Source.SMS_KEYWORD)
     created_at = models.DateTimeField(auto_now_add=True)

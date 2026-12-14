@@ -69,6 +69,29 @@ class IngestRun(models.Model):
     notes = models.TextField(blank=True)
 
 
+class LandCoverShare(models.Model):
+    """Annual ESA CCI land-cover class shares by ward; stores summaries, not rasters."""
+    product = models.CharField(max_length=32, default="esa-cci-lc")
+    year = models.PositiveSmallIntegerField()
+    ward_code = models.CharField(max_length=32)
+    class_code = models.PositiveSmallIntegerField()
+    share_pct = models.FloatField()
+    pixel_count = models.PositiveIntegerField()
+    valid_pixels = models.PositiveIntegerField()
+    methodology_version = models.CharField(max_length=40)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["product", "year", "ward_code", "class_code"],
+            name="uniq_landcover_product_year_ward_class",
+        )]
+        indexes = [
+            models.Index(fields=["product", "year"]),
+            models.Index(fields=["ward_code", "year"]),
+        ]
+
+
 """Models for stored pixel layers, ward class shares and seasonal outlooks.
 
 Import from models.py with:   from .pixel_models import *  # noqa

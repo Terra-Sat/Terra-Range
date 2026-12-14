@@ -19,8 +19,10 @@ class ReadOnlyAdmin(admin.ModelAdmin):
 
 @admin.register(Recipient)
 class RecipientAdmin(ReadOnlyAdmin):
-    list_display = ("id", "masked_phone", "location", "ward_code", "language", "source", "created_at")
-    list_filter = ("language", "source", "awaiting_location")
+    list_display = (
+        "id", "masked_phone", "location", "ward_code", "language", "whatsapp_language", "source", "created_at"
+    )
+    list_filter = ("language", "whatsapp_language", "source", "awaiting_location", "awaiting_language")
     exclude = ("phone",)
 
     @admin.display(description="Phone")

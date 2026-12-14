@@ -37,6 +37,23 @@ from .waterpoint_scope import _marsabit_boundary, is_in_scope_water_point
 
 
 class AggregationRegressionTests(SimpleTestCase):
+    def test_ward_indicator_rows_do_not_query_boundary_geometry(self):
+        mock_qs = MagicMock()
+        mock_qs.filter.return_value = mock_qs
+        mock_qs.values.return_value = [
+            {"ward_code": "w1", "period_start": "2024-01-01", "value": 10, "valid_fraction": 1.0,
+             "source": "observed", "methodology_version": "v1"},
+        ]
+        request = type("Req", (), {"GET": {"indicator": "npp_kgc_m2", "level": "wards", "start": "2000-01-01"}})()
+        with patch("apps.geography.indicator_views.WardIndicator.objects.filter", return_value=mock_qs), \
+             patch("apps.geography.indicator_views._ward_meta") as ward_meta, \
+             patch("apps.geography.indicator_views._ward_hierarchy") as hierarchy:
+            response = indicator_views.indicators(request)
+
+        self.assertEqual(json.loads(response.content)["rows"][0]["value"], 10)
+        ward_meta.assert_not_called()
+        hierarchy.assert_not_called()
+
     @patch("apps.geography.indicator_views._ward_hierarchy")
     def test_county_level_rollup_uses_county_codes(self, hierarchy):
         hierarchy.return_value = {
@@ -50,9 +67,12 @@ class AggregationRegressionTests(SimpleTestCase):
             {"ward_code": "w2", "period_start": "2024-01-01", "value": 20, "valid_fraction": 1.0, "source": "derived", "methodology_version": "v1"},
             {"ward_code": "w3", "period_start": "2024-01-01", "value": 30, "valid_fraction": 1.0, "source": "derived", "methodology_version": "v1"},
         ]
+        mock_qs.filter.return_value = mock_qs
+        mock_qs.order_by.return_value = mock_qs
+        mock_qs.values_list.return_value.first.return_value = "2024-01-01"
         with patch("apps.geography.indicator_views.WardIndicator.objects.filter", return_value=mock_qs):
             resp = indicator_views.indicators(type("Req", (), {"GET": {"indicator": "vci3", "level": "counties"}})())
-        body = resp.json()
+        body = json.loads(resp.content)
         codes = {row["code"] for row in body["rows"]}
         self.assertEqual(codes, {"county_a", "county_b"})
 
@@ -827,6 +847,25 @@ class PastureSummaryFormattingTests(SimpleTestCase):
         self.assertIn("not a field assessment.", text)
         self.assertNotIn("Latest score", text)
 
+    def test_free_router_prompt_uses_selected_whatsapp_language(self):
+        response = MagicMock()
+        response.json.return_value = {
+            "choices": [{"message": {"content": "የግጦሽ ምልክቱ እየተሻሻለ ነው።"}}]
+        }
+        session = MagicMock()
+        session.post.return_value = response
+
+        format_ward_pasture_summary(
+            self.summary,
+            ward_label="Dukana",
+            language="am",
+            api_key="test-key",
+            session=session,
+        )
+
+        prompt = session.post.call_args.kwargs["json"]["messages"][0]["content"]
+        self.assertIn("plain Amharic", prompt)
+
     def test_missing_key_uses_deterministic_text_without_calling_openrouter(self):
         session = MagicMock()
 
@@ -840,6 +879,19 @@ class PastureSummaryFormattingTests(SimpleTestCase):
         session.post.assert_not_called()
         self.assertIn("may be improving", text)
         self.assertIn("not a field assessment", text)
+
+    def test_selected_languages_use_localized_deterministic_summaries(self):
+        for language, expected in (("ar", "ملاحظات"), ("am", "የሳተላይት መረጃ")):
+            with self.subTest(language=language):
+                text = format_ward_pasture_summary(
+                    self.summary,
+                    ward_label="Dukana",
+                    language=language,
+                    api_key="",
+                )
+
+                self.assertIn(expected, text)
+                self.assertNotIn("satellite observations suggest", text)
 
     def test_openrouter_failure_falls_back_to_deterministic_text(self):
         import requests

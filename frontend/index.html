@@ -398,6 +398,11 @@
         border-radius: 5px;
         background: linear-gradient(90deg, #f4f1de, #e07a3f, #7c1d2a);
       }
+      .landcover-ramp {
+        height: 10px;
+        border-radius: 5px;
+        background: linear-gradient(90deg, #f1f5f9, #78c679, #006837);
+      }
       #sidebar .sidebar-help {
         margin: 6px 0 0;
         color: var(--muted);
@@ -1140,6 +1145,7 @@
       }
       .price-table th { color: var(--muted); font-size: 11px; }
       .price-table td.num { text-align: right; font-weight: 700; }
+      .market-price-chart { position: relative; height: 190px; margin: 8px 0; }
       main.no-dock #dock { display: none; }
       #hm { position: absolute; left: 0; top: 0; }
       .kpi {
@@ -1329,6 +1335,7 @@
         </div>
         <p>Administrative boundaries and pasture intelligence dashboard.</p>
         <button id="themeToggle" class="mini" style="margin-top: 8px" type="button">Toggle dark mode</button>
+        <a class="mini" href="/data/" style="display:inline-block;margin-top:8px;text-decoration:none">Browse all stored data</a>
       </header>
 
       <section id="placeSec" class="sidebar-card">
@@ -1414,6 +1421,28 @@
             <p id="populationNote" class="sidebar-help">WorldPop ward-level estimates. Not a household count.</p>
           </div>
         </details>
+
+        <details id="landCoverSec" class="sidebar-subsection">
+          <summary>Historical land cover</summary>
+          <div class="disclosure-content">
+            <label class="inline-control">
+              <input id="landCoverToggle" type="checkbox" /> Show selected class by ward
+            </label>
+            <label for="landCoverProduct">Land-cover product</label>
+            <select id="landCoverProduct" aria-label="Land-cover product" disabled></select>
+            <label for="landCoverYear">Year</label>
+            <select id="landCoverYear" aria-label="Land-cover year" disabled></select>
+            <label for="landCoverClass">Land-cover class</label>
+            <select id="landCoverClass" aria-label="Land-cover class" disabled></select>
+            <div id="landCoverLegend" hidden class="population-legend">
+              <div><span>0%</span><span>50%</span><span>100%</span></div>
+              <div class="landcover-ramp"></div>
+            </div>
+            <p id="landCoverNote" class="sidebar-help">
+              Annual land-cover class shares by ward. The map does not show pixel boundaries.
+            </p>
+          </div>
+        </details>
       </section>
 
       <section id="mapToolsSec" class="sidebar-card">
@@ -1482,6 +1511,24 @@
             </p>
             <p class="range-summary">The trend chart below follows the selected ward and indicator. Comparisons use
               the same calendar month in earlier years where data allow.</p>
+          </div>
+        </details>
+        <details id="marketPricesSec" class="sidebar-subsection">
+          <summary>Food and livestock market prices</summary>
+          <div class="disclosure-content">
+            <p class="range-caveat">
+              WFP prices are regional market observations, not ward-level prices. Observations are irregular and are
+              not adjusted for inflation; check the latest date before interpreting the trend.
+            </p>
+            <label for="marketPriceCommodity">Commodity</label>
+            <select id="marketPriceCommodity" disabled></select>
+            <label for="marketPriceMarket">Market and price unit</label>
+            <select id="marketPriceMarket" disabled></select>
+            <div class="market-price-chart">
+              <canvas id="marketPriceChart" role="img" aria-label="Food and livestock market price trend"></canvas>
+            </div>
+            <p id="marketPriceLatest" class="range-summary"></p>
+            <p id="marketPriceStatus" role="status" aria-live="polite">Open to load stored WFP market prices.</p>
           </div>
         </details>
       </section>
@@ -1671,6 +1718,12 @@
         population: {},
         populationVisible: false,
         populationYear: null,
+        landCover: {},
+        landCoverVisible: false,
+        landCoverProduct: "",
+        landCoverYear: null,
+        landCoverClass: "",
+        landCoverRequest: 0,
         climate: null,
         basemap: CFG.basemap,
         tileErrors: 0,
@@ -2901,6 +2954,16 @@
               "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(0.72)],
             },
           }, "wards-line");
+          map.addLayer({
+            id: "landcover-fill",
+            type: "fill",
+            source: "wards",
+            layout: { visibility: "none" },
+            paint: {
+              "fill-color": "#d9d9d9",
+              "fill-opacity": ["case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(0.72)],
+            },
+          }, "wards-line");
           addWaterPointsLayer(); /* water may already have arrived; otherwise loadWaterPoints() adds it */
           const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
           const waterHit = (pt) =>
@@ -2921,7 +2984,17 @@
               hit = map.queryRenderedFeatures(e.point, { layers: boundaryHitLayers() })[0];
             setHover(hit ? hit.id : null);
             map.getCanvas().style.cursor = hit ? "pointer" : "";
-            if (hit && S.feats[lid][hit.id]) popup.setLngLat(e.lngLat).setText(S.feats[lid][hit.id].n.name).addTo(map);
+            if (hit && S.feats[lid][hit.id]) {
+              const feature = S.feats[lid][hit.id];
+              let label = feature.n.name;
+              if (lid === "wards" && S.landCoverVisible) {
+                const ward = S.landCover[feature.n.code];
+                const share = ward?.shares?.[S.landCoverClass] ?? (ward?.valid_pixels ? 0 : null);
+                const className = $("landCoverClass").selectedOptions[0]?.textContent;
+                if (share != null && className) label += ` · ${className}: ${share.toFixed(1)}%`;
+              }
+              popup.setLngLat(e.lngLat).setText(label).addTo(map);
+            }
             else popup.remove();
           });
           map.on("mouseout", () => {
@@ -3249,6 +3322,7 @@
         }
         applyScope();
         restyle();
+        applyLandCoverLayer();
         render();
         renderRangelandCondition();
         fitAll();
@@ -3592,13 +3666,13 @@
           label: "NPP Annual Biomass (kg C/m²/yr)", group: "Vegetation & Forage", dec: 3, status: "Observed", lines: [],
           note: "MODIS Annual Net Primary Production. Proxy for rangeland forage accumulation.",
           units: "kg C/m²/year", favorability: "Higher indicates more modeled annual plant production; it is a forage proxy, not a forage-quality measure.",
-          stops: [[0.02, "#ffffe5"], [0.08, "#d9f0a3"], [0.2, "#78c679"], [0.45, "#006837"]],
+          stops: [[0.02, "#ffffe5"], [0.08, "#d9f0a3"], [0.2, "#78c679"], [0.45, "#31a354"], [0.75, "#006837"]],
         },
         npp_dn_wapor: {
-          label: "WaPOR Dekadal Biomass", group: "Vegetation & Forage", dec: 1, status: "Observed", lines: [],
-          note: "FAO WaPOR dekadal net primary production proxy.",
-          units: "raw digital number (scale factor not applied)", favorability: "Not interpretable as physical biomass until WaPOR scale factors are applied.",
-          stops: [[0, "#f7fcb9"], [40, "#addd8e"], [120, "#31a354"]],
+          label: "WaPOR NPP per dekad (raw DN)", group: "Vegetation & Forage", dec: 0, status: "Observed", lines: [],
+          note: "WaPOR v2 mean daily NPP for each dekad. Stored values are raw digital numbers; the documented scale is 0.001 g/m² per DN.",
+          units: "raw digital number (0.001 g/m² per DN)", favorability: "Higher raw values indicate more modeled daily production; negative extracted values require quality review before physical interpretation.",
+          stops: [[-250, "#9e9e9e"], [0, "#f7fcb9"], [250, "#addd8e"], [1000, "#78c679"], [2500, "#31a354"], [4100, "#006837"]],
         },
 
         /* Rainfall & Drought */
@@ -5134,6 +5208,101 @@
         }
       }
 
+      async function loadLandCover(year = null, product = null) {
+        const requestId = ++S.landCoverRequest;
+        const note = $("landCoverNote");
+        const params = new URLSearchParams();
+        if (year) params.set("year", year);
+        const requestedProduct = product || S.landCoverProduct;
+        if (requestedProduct) params.set("product", requestedProduct);
+        note.textContent = "Loading annual land-cover summaries…";
+        try {
+          const query = params.toString();
+          const data = await getJSON(`${CFG.api}land-cover/${query ? `?${query}` : ""}`);
+          if (requestId !== S.landCoverRequest) return;
+          if (!data.years?.length || !data.wards?.length) {
+            throw new Error("No ward class-share records were returned.");
+          }
+          S.landCover = Object.fromEntries(data.wards.map((ward) => [ward.ward_code, ward]));
+          if (S.landCoverProduct && S.landCoverProduct !== data.product) {
+            S.landCoverClass = "";
+          }
+          S.landCoverProduct = data.product;
+          if (!S.landCoverClass) {
+            S.landCoverClass = data.product === "dynamic-world-v1" ? "2" : "130";
+          }
+          S.landCoverYear = String(data.year);
+          const productSelect = $("landCoverProduct");
+          productSelect.replaceChildren(...data.products.map((item) => {
+            const option = document.createElement("option");
+            option.value = item.id;
+            option.textContent = item.label;
+            return option;
+          }));
+          productSelect.value = S.landCoverProduct;
+          productSelect.disabled = false;
+          const yearSelect = $("landCoverYear");
+          yearSelect.replaceChildren(...data.years.map((availableYear) => {
+            const option = document.createElement("option");
+            option.value = String(availableYear);
+            option.textContent = String(availableYear);
+            return option;
+          }));
+          yearSelect.value = S.landCoverYear;
+          yearSelect.disabled = false;
+
+          const classSelect = $("landCoverClass");
+          classSelect.replaceChildren(...data.classes.map((item) => {
+            const option = document.createElement("option");
+            option.value = String(item.code);
+            option.textContent = `${item.label} (${item.code})`;
+            return option;
+          }));
+          if (!data.classes.some((item) => String(item.code) === S.landCoverClass)) {
+            S.landCoverClass = String(data.classes[0].code);
+          }
+          classSelect.value = S.landCoverClass;
+          classSelect.disabled = false;
+          note.textContent = data.note;
+          applyLandCoverLayer();
+        } catch (error) {
+          if (requestId !== S.landCoverRequest) return;
+          S.landCoverVisible = false;
+          S.landCover = {};
+          $("landCoverToggle").checked = false;
+          $("landCoverLegend").hidden = true;
+          $("landCoverProduct").disabled = true;
+          $("landCoverYear").disabled = true;
+          $("landCoverClass").disabled = true;
+          note.textContent = `Historical land cover unavailable: ${error.message}`;
+          applyLandCoverLayer();
+        }
+      }
+
+      function applyLandCoverLayer() {
+        if (!mapReady || !map.getLayer("landcover-fill")) return;
+        const active = S.landCoverVisible && S.level === "wards";
+        (S.feats.wards || []).forEach((feature) => {
+          const ward = S.landCover[feature.n.code];
+          const share = ward?.shares?.[S.landCoverClass];
+          map.setFeatureState(
+            { source: "wards", id: feature.id },
+            { landcoverShare: share ?? (ward?.valid_pixels ? 0 : null) },
+          );
+        });
+        map.setPaintProperty("landcover-fill", "fill-color", [
+          "case",
+          ["==", ["feature-state", "landcoverShare"], null], "#d9d9d9",
+          ["interpolate", ["linear"], ["feature-state", "landcoverShare"],
+            0, "#f1f5f9", 50, "#78c679", 100, "#006837"],
+        ]);
+        map.setPaintProperty("landcover-fill", "fill-opacity", [
+          "case", ["boolean", ["feature-state", "dim"], false], 0, fillOpacity(0.72),
+        ]);
+        map.setLayoutProperty("landcover-fill", "visibility", active ? "visible" : "none");
+        $("landCoverLegend").hidden = !active;
+      }
+
       function applyPopulationLayer() {
         if (!mapReady || !map.getLayer("population-fill")) return;
         const vals = Object.values(S.population).map((v) => v[S.populationYear]).filter((v) => Number.isFinite(v));
@@ -5405,6 +5574,121 @@
         };
         X.timer = setTimeout(advance, PLAYBACK_STEP_MS);
       }
+      const MARKET_PRICE_API = "/api/v1/boundaries/market-prices/";
+      let marketPriceChart = null;
+      let marketPriceOptions = [];
+      let marketPriceRequestId = 0;
+      let marketPriceLoaded = false;
+
+      async function loadMarketPrices(selection = {}) {
+        const requestId = ++marketPriceRequestId;
+        const params = new URLSearchParams();
+        Object.entries(selection).forEach(([key, value]) => {
+          if (value) params.set(key, value);
+        });
+        $("marketPriceStatus").textContent = "Loading stored WFP market prices…";
+        try {
+          const response = await fetch(`${MARKET_PRICE_API}?${params}`);
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+          if (requestId !== marketPriceRequestId) return;
+          if (!hasChart()) throw new Error("Chart.js is unavailable.");
+          if (!payload.series?.length) throw new Error("No price observations are available for this selection.");
+
+          const commoditySelect = $("marketPriceCommodity");
+          commoditySelect.replaceChildren(...payload.commodities.map((commodity) => {
+            const option = document.createElement("option");
+            option.value = commodity;
+            option.textContent = commodity;
+            return option;
+          }));
+          commoditySelect.value = payload.selected.commodity;
+          commoditySelect.disabled = false;
+
+          marketPriceOptions = payload.markets;
+          const marketSelect = $("marketPriceMarket");
+          marketSelect.replaceChildren(...marketPriceOptions.map((item, index) => {
+            const option = document.createElement("option");
+            option.value = String(index);
+            option.textContent = `${item.market} · ${item.unit || "unit not reported"} · ${item.currency || "currency not reported"}`;
+            return option;
+          }));
+          const selectedMarket = marketPriceOptions.findIndex((item) =>
+            item.market === payload.selected.market &&
+            item.unit === payload.selected.unit &&
+            item.currency === payload.selected.currency,
+          );
+          marketSelect.value = String(selectedMarket);
+          marketSelect.disabled = marketPriceOptions.length === 0;
+
+          if (marketPriceChart) marketPriceChart.destroy();
+          const unitLabel = [payload.selected.currency, payload.selected.unit].filter(Boolean).join(" per ");
+          marketPriceChart = new Chart($("marketPriceChart"), {
+            type: "line",
+            data: {
+              labels: payload.series.map((point) => point.date),
+              datasets: [{
+                label: unitLabel,
+                data: payload.series.map((point) => point.price),
+                borderColor: "#205a52",
+                backgroundColor: "rgba(32, 90, 82, 0.12)",
+                borderWidth: 2,
+                pointRadius: 2,
+                pointHoverRadius: 4,
+                tension: 0.15,
+                fill: false,
+              }],
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              interaction: { intersect: false, mode: "index" },
+              plugins: { legend: { display: false } },
+              scales: {
+                x: { ticks: { maxTicksLimit: 5, maxRotation: 0 } },
+                y: { beginAtZero: true, title: { display: true, text: unitLabel } },
+              },
+            },
+          });
+          const latest = payload.latest;
+          const observations = latest.observations === 1 ? "observation" : "observations";
+          $("marketPriceLatest").textContent =
+            `Latest: ${latest.date} · ${latest.price.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unitLabel} · ${latest.observations} ${observations}.`;
+          $("marketPriceStatus").textContent =
+            `${payload.selected.commodity} · ${payload.selected.market} · ${payload.series.length} dated values.`;
+          marketPriceLoaded = true;
+        } catch (error) {
+          if (requestId !== marketPriceRequestId) return;
+          if (marketPriceChart) {
+            marketPriceChart.destroy();
+            marketPriceChart = null;
+          }
+          $("marketPriceLatest").textContent = "";
+          $("marketPriceStatus").textContent = `Could not load market prices: ${error.message}`;
+          marketPriceLoaded = false;
+        }
+      }
+
+      function initMarketPricePanel() {
+        const panel = $("marketPricesSec");
+        panel.addEventListener("toggle", () => {
+          if (panel.open && !marketPriceLoaded) void loadMarketPrices();
+        });
+        $("marketPriceCommodity").addEventListener("change", (event) => {
+          void loadMarketPrices({ commodity: event.currentTarget.value });
+        });
+        $("marketPriceMarket").addEventListener("change", (event) => {
+          const market = marketPriceOptions[Number(event.currentTarget.value)];
+          if (!market) return;
+          void loadMarketPrices({
+            commodity: $("marketPriceCommodity").value,
+            market: market.market,
+            unit: market.unit,
+            currency: market.currency,
+          });
+        });
+      }
+
       async function setInd(id) {
         haltPlay();
         X.ind = id;
@@ -5865,6 +6149,11 @@
         $("q").oninput = renderList;
         $("populationToggle").onchange = (e) => {
           S.populationVisible = e.target.checked;
+          if (S.populationVisible) {
+            S.landCoverVisible = false;
+            $("landCoverToggle").checked = false;
+            applyLandCoverLayer();
+          }
           if (S.populationVisible && S.level !== "wards") setLevel("wards", true);
           applyPopulationLayer();
         };
@@ -5872,6 +6161,24 @@
           S.populationYear = e.target.value;
           applyPopulationLayer();
           if (S.sel?.level === "wards") renderCard();
+        };
+        $("landCoverToggle").onchange = (e) => {
+          S.landCoverVisible = e.target.checked;
+          if (S.landCoverVisible) {
+            S.populationVisible = false;
+            $("populationToggle").checked = false;
+            applyPopulationLayer();
+            if (S.level !== "wards") setLevel("wards", true);
+            void loadLandCover(S.landCoverYear);
+          } else {
+            applyLandCoverLayer();
+          }
+        };
+        $("landCoverProduct").onchange = (e) => void loadLandCover(null, e.target.value);
+        $("landCoverYear").onchange = (e) => void loadLandCover(e.target.value);
+        $("landCoverClass").onchange = (e) => {
+          S.landCoverClass = e.target.value;
+          applyLandCoverLayer();
         };
 
         buildUI();
@@ -5917,6 +6224,7 @@
             applyScope();
           }
           await loadPopulation();
+          applyLandCoverLayer();
           render();
           if (!S.sel && S.feats.wards.length) {
             const firstWard = S.feats.wards[0];
@@ -5928,6 +6236,7 @@
           hideLoader();
         }
       }
+      initMarketPricePanel();
       applyTheme(root.dataset.theme || "light", false);
       boot();
 

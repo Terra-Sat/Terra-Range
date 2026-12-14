@@ -283,36 +283,54 @@ def compare_nearby_pasture(
 
 
 def _deterministic_pasture_summary(summary: WardPastureSummary, ward_label: str, language: str) -> str:
+    templates = {
+        "en": {
+            "insufficient": "Terra Range: not enough recent satellite observations to tell whether grazing conditions in {ward} are changing.",
+            "one_month": "Terra Range: we have only one month of satellite observations for {ward}; at least two months are needed to tell whether grazing conditions are changing.",
+            "ready": "Terra Range: satellite observations suggest grazing conditions in {ward} {trend} compared with {month}. This is not a field assessment.",
+            "trends": {"up": "may be improving", "down": "may be getting worse", "unchanged": "have changed little"},
+        },
+        "sw": {
+            "insufficient": "Terra Range: bado hatuna taarifa za kutosha za satelaiti kujua kama hali ya malisho {ward} inabadilika.",
+            "one_month": "Terra Range: tuna mwezi mmoja tu wa taarifa za satelaiti kwa {ward}; tunahitaji miezi miwili au zaidi ili kuona kama hali ya malisho inabadilika.",
+            "ready": "Terra Range: taarifa za satelaiti zinaonyesha hali ya malisho {ward} {trend} ikilinganishwa na {month}. Haya si matokeo yaliyothibitishwa shambani.",
+            "trends": {"up": "zinaonekana kuimarika", "down": "zinaonekana kuzorota", "unchanged": "zimebadilika kidogo"},
+        },
+        "ar": {
+            "insufficient": "Terra Range: لا توجد ملاحظات حديثة كافية من الأقمار الصناعية لمعرفة ما إذا كانت ظروف الرعي في {ward} تتغير.",
+            "one_month": "Terra Range: لدينا شهر واحد فقط من ملاحظات الأقمار الصناعية في {ward}؛ نحتاج إلى شهرين على الأقل لمعرفة التغير.",
+            "ready": "Terra Range: تشير ملاحظات الأقمار الصناعية إلى أن ظروف الرعي في {ward} {trend} مقارنةً بـ{month}. هذا ليس تقييمًا ميدانيًا.",
+            "trends": {"up": "قد تتحسن", "down": "قد تسوء", "unchanged": "لم تتغير كثيرًا"},
+        },
+        "am": {
+            "insufficient": "Terra Range: በ{ward} የግጦሽ ሁኔታ እየተቀየረ መሆኑን ለማወቅ በቂ የቅርብ ጊዜ የሳተላይት መረጃ የለም።",
+            "one_month": "Terra Range: ለ{ward} የአንድ ወር የሳተላይት መረጃ ብቻ አለን፤ ለለውጥ ለመገምገም ቢያንስ የሁለት ወር መረጃ ያስፈልጋል።",
+            "ready": "Terra Range: የሳተላይት መረጃ በ{ward} የግጦሽ ሁኔታ {trend} እንደሚሆን ያመለክታል፤ ከ{month} ጋር ሲነጻጸር። ይህ የመስክ ግምገማ አይደለም።",
+            "trends": {"up": "እየተሻሻለ ሊሆን ይችላል", "down": "እየተባባሰ ሊሆን ይችላል", "unchanged": "ብዙም አልተቀየረም"},
+        },
+        "so": {
+            "insufficient": "Terra Range: xogta dayax-gacmeedka ee dhow kuma filna in lagu ogaado in xaaladda daaqa ee {ward} isbeddelayso.",
+            "one_month": "Terra Range: {ward} waxaan u haynaa hal bil oo keliya oo xog dayax-gacmeed ah; ugu yaraan laba bilood ayaa loo baahan yahay.",
+            "ready": "Terra Range: xogta dayax-gacmeedku waxay muujinaysaa in xaaladda daaqa ee {ward} {trend} marka loo eego {month}. Tani ma aha qiimayn goob.",
+            "trends": {"up": "laga yaabo inay soo hagaagayso", "down": "laga yaabo inay ka sii darayso", "unchanged": "wax badan isma beddelin"},
+        },
+        "om": {
+            "insufficient": "Terra Range: haalli dheeraa {ward} jijjiiramaa jiraachuu isaa beekuuf odeeffannoon saatalaayitii dhihoo gahaan hin jiru.",
+            "one_month": "Terra Range: {ward} irratti odeeffannoo saatalaayitii ji'a tokkoo qofa qabna; jijjiirama ilaaluuf yoo xiqqaate ji'a lama barbaachisa.",
+            "ready": "Terra Range: odeeffannoon saatalaayitii haalli dheeraa {ward} {trend} akka ta'e agarsiisa; {month} waliin yoo wal bira qabame. Kun qorannoo dirree miti.",
+            "trends": {"up": "fooyya'aa jiraachuu danda'a", "down": "hammaataa jiraachuu danda'a", "unchanged": "baay'ee hin jijjiiramne"},
+        },
+    }
+    text = templates.get(language) or templates["en"]
     if summary.status != "ready":
         if summary.latest is None:
-            if language == "sw":
-                return f"Terra Range: bado hatuna taarifa za kutosha za satelaiti kujua kama hali ya malisho {ward_label} inabadilika."
-            return f"Terra Range: not enough recent satellite observations to tell whether grazing conditions in {ward_label} are changing."
-        if language == "sw":
-            return (
-                f"Terra Range: tuna mwezi mmoja tu wa taarifa za satelaiti kwa {ward_label}; "
-                "tunahitaji miezi miwili au zaidi ili kuona kama hali ya malisho inabadilika."
-            )
-        return (
-            f"Terra Range: we have only one month of satellite observations for {ward_label}; "
-            "at least two months are needed to tell whether grazing conditions are changing."
-        )
+            return text["insufficient"].format(ward=ward_label)
+        return text["one_month"].format(ward=ward_label)
 
-    previous = summary.previous
-    trend = {
-        "up": ("zinaonekana kuimarika", "may be improving"),
-        "down": ("zinaonekana kuzorota", "may be getting worse"),
-        "unchanged": ("zimebadilika kidogo", "have changed little"),
-    }
-    sw_trend, en_trend = trend[summary.direction]
-    if language == "sw":
-        return (
-            f"Terra Range: taarifa za satelaiti zinaonyesha hali ya malisho {ward_label} {sw_trend} "
-            f"ikilinganishwa na {previous.month}. Haya si matokeo yaliyothibitishwa shambani."
-        )
-    return (
-        f"Terra Range: satellite observations suggest grazing conditions in {ward_label} {en_trend} "
-        f"compared with {previous.month}. This is not a field assessment."
+    return text["ready"].format(
+        ward=ward_label,
+        trend=text["trends"][summary.direction],
+        month=summary.previous.month,
     )
 
 
@@ -328,7 +346,13 @@ def _openrouter_pasture_narrative(
         logger.info("OPENROUTER_API_KEY is not configured; using deterministic pasture summary")
         return None
 
-    language_name = "Swahili" if language == "sw" else "English"
+    language_name = {
+        "sw": "Swahili",
+        "ar": "Arabic",
+        "am": "Amharic",
+        "so": "Somali",
+        "om": "Oromo",
+    }.get(language, "English")
     payload = {
         "model": OPENROUTER_FREE_MODEL,
         "messages": [
@@ -414,7 +438,13 @@ def format_ward_pasture_summary(
             session=session if session is not None else requests,
         )
     if narrative:
-        caveat = "Hii ni ishara ya satelaiti, si tathmini ya shambani." if language == "sw" else "This is a satellite signal, not a field assessment."
+        caveat = {
+            "sw": "Hii ni ishara ya satelaiti, si tathmini ya shambani.",
+            "ar": "هذه إشارة من الأقمار الصناعية وليست تقييمًا ميدانيًا.",
+            "am": "ይህ የሳተላይት ምልክት ነው፣ የመስክ ግምገማ አይደለም።",
+            "so": "Tani waa calaamad dayax-gacmeed, mana aha qiimayn goob.",
+            "om": "Kun mallattoo saatalaayitii ti; qorannoo dirree miti.",
+        }.get(language, "This is a satellite signal, not a field assessment.")
         text = f"Terra Range: {narrative} {caveat}"
     else:
         text = deterministic
@@ -426,20 +456,32 @@ def format_ward_pasture_summary(
             f"{ward.name} (about {ward.distance_km:g} km)"
             for ward in nearby.better_wards
         )
-        if language == "sw":
-            return (
-                f"{text} Maeneo ya karibu yenye ishara bora ya satelaiti ({nearby.period}): {places}. "
-                "Thibitisha hali ya malisho, maji na njia na wenyeji kabla ya safari."
-            )
+        nearby_text = {
+            "sw": f"{text} Maeneo ya karibu yenye ishara bora ya satelaiti ({nearby.period}): {places}. Thibitisha hali ya malisho, maji na njia na wenyeji kabla ya safari.",
+            "ar": f"{text} مناطق قريبة ذات إشارة أقوى للمراعي ضمن {nearby.radius_km} كم ({nearby.period}): {places}. تحقق محليًا من المراعي والمياه وإمكانية الوصول قبل التحرك.",
+            "am": f"{text} በ{nearby.radius_km} ኪ.ሜ. ውስጥ የተሻለ የግጦሽ ምልክት ያላቸው አቅራቢያ ወረዳዎች ({nearby.period}): {places}. ከመንቀሳቀስዎ በፊት የግጦሽ፣ የውሃና የመንገድ ሁኔታን በአካባቢው ያረጋግጡ።",
+            "so": f"{text} Waaxyo dhow oo leh calaamad daaq oo ka xoog badan gudaha {nearby.radius_km} km ({nearby.period}): {places}. Xaqiiji daaqa, biyaha iyo marin-u-helka deegaanka ka hor dhaqaaq.",
+            "om": f"{text} Gandoota dhihoo kiilomeetira {nearby.radius_km} keessatti mallattoo dheeraa cimaa qaban ({nearby.period}): {places}. Socho'uu dura dheera, bishaanii fi karaa naannoo irratti mirkaneessaa.",
+        }.get(language)
+        if nearby_text:
+            return nearby_text
         return (
             f"{text} Nearby wards within {nearby.radius_km} km with a stronger satellite pasture signal ({nearby.period}): {places}. "
             "Check pasture, water and route access locally before travelling."
         )
 
     if nearby.compared_wards:
-        if language == "sw":
-            return f"{text} Hakuna wadi ya karibu yenye ishara bora kati ya maeneo yenye data inayolinganishwa."
-        return f"{text} No nearby ward with a stronger signal was found among the wards with comparable data."
-    if language == "sw":
-        return f"{text} Hakuna data ya satelaiti inayolinganishwa ya malisho kwa maeneo ya karibu."
-    return f"{text} Comparable recent satellite pasture data is not available for nearby wards."
+        return {
+            "sw": f"{text} Hakuna wadi ya karibu yenye ishara bora kati ya maeneo yenye data inayolinganishwa.",
+            "ar": f"{text} لم يُعثر على حي قريب بإشارة أقوى بين المناطق ذات البيانات القابلة للمقارنة.",
+            "am": f"{text} ሊነጻጸሩ ከሚችሉ መረጃዎች መካከል የተሻለ ምልክት ያለው ቅርብ ወረዳ አልተገኘም።",
+            "so": f"{text} Lama helin waax dhow oo leh calaamad ka xoog badan meelaha xogtooda la barbar dhigi karo.",
+            "om": f"{text} Odeeffannoo wal bira qabamuu danda'u keessaa gandi dhihoo mallattoo cimaa qabu hin argamne.",
+        }.get(language, f"{text} No nearby ward with a stronger signal was found among the wards with comparable data.")
+    return {
+        "sw": f"{text} Hakuna data ya satelaiti inayolinganishwa ya malisho kwa maeneo ya karibu.",
+        "ar": f"{text} لا تتوفر بيانات حديثة قابلة للمقارنة عن المراعي في المناطق القريبة.",
+        "am": f"{text} ለአቅራቢያ አካባቢዎች ሊነጻጸር የሚችል የቅርብ ጊዜ የግጦሽ መረጃ የለም።",
+        "so": f"{text} Xog daaq oo dhow oo la barbar dhigi karo lama hayo.",
+        "om": f"{text} Naannolee dhihoo keessatti odeeffannoon dheeraa wal bira qabamuu danda'u hin jiru.",
+    }.get(language, f"{text} Comparable recent satellite pasture data is not available for nearby wards.")

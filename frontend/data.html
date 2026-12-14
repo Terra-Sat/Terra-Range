@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Database explorer · Terra Range</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #18212b;
+        --muted: #596675;
+        --line: #d7dee5;
+        --surface: #fff;
+        --canvas: #f3f6f8;
+        --accent: #205a52;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font: 15px/1.45 system-ui, sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 18px 24px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--line);
+      }
+      h1 { margin: 0; font-size: 22px; }
+      header p { margin: 4px 0 0; color: var(--muted); }
+      a { color: var(--accent); }
+      main { max-width: 1440px; margin: 20px auto; padding: 0 18px; }
+      .toolbar, .table-panel {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+      }
+      .toolbar {
+        display: grid;
+        grid-template-columns: minmax(230px, 1fr) minmax(220px, 1.4fr) 120px auto auto;
+        align-items: end;
+        gap: 12px;
+        padding: 14px;
+      }
+      label { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
+      input, select, button {
+        min-height: 38px;
+        border: 1px solid #aeb9c4;
+        border-radius: 6px;
+        padding: 7px 9px;
+        color: var(--ink);
+        background: var(--surface);
+        font: inherit;
+      }
+      button { cursor: pointer; font-weight: 650; }
+      button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+      button:disabled { cursor: default; opacity: 0.5; }
+      #datasetDescription { color: var(--muted); margin: 12px 2px; }
+      #status { min-height: 24px; color: var(--muted); margin: 8px 2px; }
+      .table-panel { overflow: hidden; }
+      .table-wrap { overflow: auto; max-height: calc(100vh - 270px); }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        white-space: nowrap;
+      }
+      th { position: sticky; top: 0; background: #eaf0f3; z-index: 1; }
+      td.null { color: #7d8995; font-style: italic; }
+      .pagination {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 14px;
+      }
+      .pagination span { color: var(--muted); font-size: 13px; }
+      .pagination div { display: flex; gap: 8px; }
+      @media (max-width: 850px) {
+        .toolbar { grid-template-columns: 1fr 1fr; }
+        .toolbar label:nth-child(2) { grid-column: span 2; }
+        .toolbar button { width: 100%; }
+        .table-wrap { max-height: 65vh; }
+      }
+      @media (max-width: 520px) {
+        header { align-items: flex-start; padding: 14px; }
+        header a { white-space: nowrap; }
+        main { padding: 0 10px; }
+        .toolbar { grid-template-columns: 1fr; }
+        .toolbar label:nth-child(2) { grid-column: auto; }
+        .pagination { align-items: flex-start; flex-direction: column; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Database explorer</h1>
+        <p>Browse stored analytical data. Private messaging and restricted records are not exposed here.</p>
+      </div>
+      <a href="/">Back to dashboard</a>
+    </header>
+    <main>
+      <form class="toolbar" id="filters">
+        <label for="dataset">Dataset
+          <select id="dataset" required></select>
+        </label>
+        <label for="search">Search records
+          <input id="search" type="search" placeholder="Commodity, ward, source, date…">
+        </label>
+        <label for="pageSize">Rows per page
+          <select id="pageSize">
+            <option>25</option>
+            <option selected>50</option>
+            <option>100</option>
+            <option>200</option>
+          </select>
+        </label>
+        <button class="primary" type="submit">Search</button>
+        <button id="download" type="button" disabled>Download filtered CSV</button>
+      </form>
+      <p id="datasetDescription"></p>
+      <p id="status" role="status" aria-live="polite"></p>
+      <section class="table-panel" aria-label="Database records">
+        <div class="table-wrap">
+          <table>
+            <thead id="tableHead"></thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <span id="pageSummary"></span>
+          <div>
+            <button id="previous" type="button" disabled>Previous</button>
+            <button id="next" type="button" disabled>Next</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      const API = "/api/v1/boundaries/data-explorer/";
+      const el = (id) => document.getElementById(id);
+      const state = { datasets: [], dataset: "", query: "", page: 1, totalPages: 0, columns: [], rows: [] };
+
+      async function request(url) {
+        const response = await fetch(url, { headers: { Accept: "application/json" } });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+        return payload;
+      }
+
+      function renderCatalog() {
+        const select = el("dataset");
+        select.replaceChildren();
+        state.datasets.forEach((item) => {
+          const option = document.createElement("option");
+          option.value = item.id;
+          option.textContent = `${item.label} (${item.records.toLocaleString()} records)`;
+          select.append(option);
+        });
+        if (state.datasets.some((item) => item.id === "market_prices")) select.value = "market_prices";
+        state.dataset = select.value;
+        renderDescription();
+      }
+
+      function renderDescription() {
+        const current = state.datasets.find((item) => item.id === state.dataset);
+        el("datasetDescription").textContent = current
+          ? `${current.description}${current.valid_values == null ? "" : ` ${current.valid_values.toLocaleString()} records have values.`}`
+          : "";
+      }
+
+      function renderTable(payload) {
+        state.columns = payload.columns;
+        state.rows = payload.rows;
+        state.totalPages = payload.total_pages;
+        const header = el("tableHead");
+        header.replaceChildren();
+        const headerRow = document.createElement("tr");
+        payload.columns.forEach((key) => {
+          const th = document.createElement("th");
+          th.scope = "col";
+          th.textContent = key.replaceAll("_", " ");
+          headerRow.append(th);
+        });
+        header.append(headerRow);
+
+        const body = el("tableBody");
+        body.replaceChildren();
+        if (!payload.rows.length) {
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = Math.max(payload.columns.length, 1);
+          cell.textContent = "No records match this dataset and search.";
+          row.append(cell);
+          body.append(row);
+        } else {
+          payload.rows.forEach((record) => {
+            const row = document.createElement("tr");
+            payload.columns.forEach((key) => {
+              const cell = document.createElement("td");
+              const value = record[key];
+              cell.textContent = value == null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value);
+              if (value == null) cell.className = "null";
+              row.append(cell);
+            });
+            body.append(row);
+          });
+        }
+
+        const start = payload.total ? (payload.page - 1) * payload.page_size + 1 : 0;
+        const end = Math.min(payload.page * payload.page_size, payload.total);
+        el("pageSummary").textContent =
+          `Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${payload.total.toLocaleString()} records · page ${payload.page} of ${Math.max(payload.total_pages, 1)}`;
+        el("previous").disabled = payload.page <= 1;
+        el("next").disabled = payload.page >= payload.total_pages;
+        el("download").disabled = !payload.rows.length;
+        el("status").textContent = "";
+      }
+
+      async function loadPage() {
+        el("status").textContent = "Loading database records…";
+        const params = new URLSearchParams({
+          dataset: state.dataset,
+          q: state.query,
+          page: String(state.page),
+          page_size: el("pageSize").value,
+        });
+        try {
+          const payload = await request(`${API}?${params}`);
+          renderTable(payload);
+        } catch (error) {
+          el("status").textContent = `Could not load data: ${error.message}`;
+          el("download").disabled = true;
+        }
+      }
+
+      el("filters").addEventListener("submit", (event) => {
+        event.preventDefault();
+        state.page = 1;
+        state.query = el("search").value.trim();
+        void loadPage();
+      });
+      el("dataset").addEventListener("change", () => {
+        state.dataset = el("dataset").value;
+        state.page = 1;
+        renderDescription();
+        void loadPage();
+      });
+      el("pageSize").addEventListener("change", () => {
+        state.page = 1;
+        void loadPage();
+      });
+      el("previous").addEventListener("click", () => {
+        if (state.page > 1) {
+          state.page -= 1;
+          void loadPage();
+        }
+      });
+      el("next").addEventListener("click", () => {
+        if (state.page < state.totalPages) {
+          state.page += 1;
+          void loadPage();
+        }
+      });
+      el("download").addEventListener("click", () => {
+        const params = new URLSearchParams({
+          dataset: state.dataset,
+          q: state.query,
+          format: "csv",
+        });
+        el("status").textContent = "Preparing the filtered CSV…";
+        fetch(`${API}?${params}`)
+          .then(async (response) => {
+            if (!response.ok) {
+              const payload = await response.json();
+              throw new Error(payload.error || `Request failed (${response.status})`);
+            }
+            return response.blob();
+          })
+          .then((blob) => {
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `${state.dataset}.csv`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            el("status").textContent = "";
+          })
+          .catch((error) => {
+            el("status").textContent = `Could not download data: ${error.message}`;
+          });
+      });
+
+      request(API)
+        .then((payload) => {
+          state.datasets = payload.datasets;
+          renderCatalog();
+          void loadPage();
+        })
+        .catch((error) => {
+          el("status").textContent = `Could not load dataset catalog: ${error.message}`;
+        });
+    </script>
+  </body>
+</html>

@@ -22,5 +22,6 @@ def active_recipients(*, ward_code=None, location_code=None, include_descendants
     if ward_code:
         queryset = queryset.filter(ward_code=ward_code)
     if language:
-        queryset = queryset.filter(language=language)
+        language_field = "whatsapp_language" if channel == Channel.WHATSAPP else "language"
+        queryset = queryset.filter(**{language_field: language})
     return queryset.distinct()

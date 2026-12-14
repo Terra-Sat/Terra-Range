@@ -35,6 +35,30 @@ sources:
     update_frequency: yearly
     methodology_version: "2026.10"
 
+  - id: esa_cci_land_cover
+    name: ESA CCI/C3S annual land cover
+    provider: ESA / CCI
+    type: raster
+    url: https://climate.esa.int/en/projects/land-cover/data/
+    resolution_m: 300
+    coverage: global
+    period: 2000-2020
+    update_frequency: yearly
+    methodology_version: "esa-cci-lc-1"
+    notes: Annual categorical land cover; only ward class shares are stored, not source rasters. Credit ESA CCI Land Cover led by UCLouvain.
+
+  - id: dynamic_world_gee
+    name: Dynamic World V1 annual land cover
+    provider: Google, National Geographic Society, and World Resources Institute
+    type: raster
+    url: https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1
+    resolution_m: 10
+    coverage: global
+    period: 2015-present
+    update_frequency: near real-time
+    methodology_version: "dynamic-world-v1-annual-mode-1"
+    notes: Annual per-pixel mode of valid Dynamic World labels; 2015 and the current year may be partial. Only ward class shares are stored.
+
   - id: ndma_bulletins
     name: NDMA drought bulletins
     provider: NDMA

@@ -1,4 +1,4 @@
-"""The SMS location conversation, driven by the Location tree.
+"""The SMS and WhatsApp location conversation, driven by the Location tree.
 
 After someone confirms consent they are asked where they are, one level at a time
 (for example county, then sub-county, then ward), until they reach a node with no children.
@@ -21,7 +21,7 @@ from typing import Optional
 
 from django.conf import settings
 
-from apps.messaging.core.keywords import BACK_WORDS, NEXT_PAGE_WORDS, normalise_text
+from apps.messaging.core.keywords import is_back_word, is_next_page_word, normalise_text
 from apps.messaging.enums import Purpose
 from apps.messaging.messages import render_location_prompt, render_location_saved
 from apps.messaging.models import Location
@@ -63,7 +63,8 @@ def _paginate(children, fits):
     return pages
 
 
-def _pages_for(recipient, children):
+def _pages_for(recipient, children, language=None):
+    language = language or recipient.language
     cursor = recipient.location_cursor
     level = children[0].level
     unlisted = cursor.name if cursor is not None else ""
@@ -74,7 +75,7 @@ def _pages_for(recipient, children):
         if len(options) > max_options:
             return False
         text = render_location_prompt(
-            recipient.language, level=level, options=[o.name for o in options],
+            language, level=level, options=[o.name for o in options],
             more=True, back=cursor is not None, unlisted_name=unlisted,
         )
         return len(text) <= max_chars
@@ -82,17 +83,18 @@ def _pages_for(recipient, children):
     return _paginate(children, fits)
 
 
-def _prompt(recipient, *, sorry=False):
+def _prompt(recipient, *, sorry=False, language=None):
     """Build the question for the current cursor and page. Assumes the cursor has children."""
+    language = language or recipient.language
     children = _children(recipient.location_cursor)
-    pages = _pages_for(recipient, children)
+    pages = _pages_for(recipient, children, language)
     index = recipient.location_page % len(pages)
     if index != recipient.location_page:
         recipient.location_page = index
         recipient.save(update_fields=["location_page"])
     cursor = recipient.location_cursor
     body = render_location_prompt(
-        recipient.language,
+        language,
         level=children[0].level,
         options=[o.name for o in pages[index]],
         more=len(pages) > 1,
@@ -103,7 +105,7 @@ def _prompt(recipient, *, sorry=False):
     return FlowReply(Purpose.LOCATION_PROMPT, body)
 
 
-def start(recipient):
+def start(recipient, language=None):
     """Begin, or restart from the top, asking this person where they are.
 
     Returns the first question, or None when no locations are loaded (nothing to ask).
@@ -114,14 +116,14 @@ def start(recipient):
     recipient.location_cursor = None
     recipient.location_page = 0
     recipient.save(update_fields=_STATE_FIELDS)
-    return _prompt(recipient)
+    return _prompt(recipient, language=language)
 
 
-def reask(recipient):
+def reask(recipient, language=None):
     """Repeat the open question (for example when they answer YES again)."""
     if not recipient.awaiting_location or not _children(recipient.location_cursor):
         return None
-    return _prompt(recipient)
+    return _prompt(recipient, language=language)
 
 
 def cancel(recipient):
@@ -133,23 +135,24 @@ def cancel(recipient):
         recipient.save(update_fields=_STATE_FIELDS)
 
 
-def _finish(recipient, node):
+def _finish(recipient, node, language=None):
     recipient.location = node
     recipient.ward_code = node.code
     recipient.awaiting_location = False
     recipient.location_cursor = None
     recipient.location_page = 0
     recipient.save(update_fields=["location", "ward_code", *_STATE_FIELDS])
-    return FlowResult("location_saved", FlowReply(Purpose.LOCATION_CONFIRMATION, render_location_saved(recipient.language, node.label())))
+    language = language or recipient.language
+    return FlowResult("location_saved", FlowReply(Purpose.LOCATION_CONFIRMATION, render_location_saved(language, node.label())))
 
 
-def _choose(recipient, node):
+def _choose(recipient, node, language=None):
     if _children(node):
         recipient.location_cursor = node
         recipient.location_page = 0
         recipient.save(update_fields=["location_cursor", "location_page"])
-        return FlowResult("location_next", _prompt(recipient))
-    return _finish(recipient, node)
+        return FlowResult("location_next", _prompt(recipient, language=language))
+    return _finish(recipient, node, language=language)
 
 
 def _match_by_name(children, text):
@@ -167,35 +170,35 @@ def _match_by_name(children, text):
     return None
 
 
-def answer(recipient, raw_text):
+def answer(recipient, raw_text, language=None):
     """Interpret a reply to the open question. The caller has checked consent is active."""
     cursor = recipient.location_cursor
     children = _children(cursor)
     if not children:
         # The tree changed while this person was mid-conversation.
         if cursor is not None:
-            return _finish(recipient, cursor)
+            return _finish(recipient, cursor, language=language)
         cancel(recipient)
         return FlowResult("location_unavailable")
 
     text = normalise_text(raw_text)
-    if text in NEXT_PAGE_WORDS:
+    if is_next_page_word(text, language):
         recipient.location_page += 1
         recipient.save(update_fields=["location_page"])
-        return FlowResult("location_page", _prompt(recipient))
+        return FlowResult("location_page", _prompt(recipient, language=language))
 
-    if text in BACK_WORDS and cursor is not None:
+    if is_back_word(text, language) and cursor is not None:
         recipient.location_cursor = cursor.parent
         recipient.location_page = 0
         recipient.save(update_fields=["location_cursor", "location_page"])
-        return FlowResult("location_back", _prompt(recipient))
+        return FlowResult("location_back", _prompt(recipient, language=language))
 
     if text == "0" and cursor is not None:
         return _finish(recipient, cursor)
 
     chosen = None
     if text.isdigit():
-        pages = _pages_for(recipient, children)
+        pages = _pages_for(recipient, children, language)
         page = pages[recipient.location_page % len(pages)]
         number = int(text)
         if 1 <= number <= len(page):
@@ -204,14 +207,14 @@ def answer(recipient, raw_text):
         chosen = _match_by_name(children, text)
 
     if chosen is None:
-        resolved = resolve_name(recipient, raw_text)
+        resolved = resolve_name(recipient, raw_text, language=language)
         if resolved is not None:
             return resolved
-        return FlowResult("location_invalid", _prompt(recipient, sorry=True))
-    return _choose(recipient, chosen)
+        return FlowResult("location_invalid", _prompt(recipient, sorry=True, language=language))
+    return _choose(recipient, chosen, language=language)
 
 
-def resolve_name(recipient, raw_text):
+def resolve_name(recipient, raw_text, language=None):
     """Resolve a location name outside the numbered wizard flow.
 
     Prefer an exact match, then a unique prefix or fragment. When a name belongs to
@@ -244,5 +247,5 @@ def resolve_name(recipient, raw_text):
 
     node = candidates[0]
     if _children(node):
-        return _choose(recipient, node)
-    return _finish(recipient, node)
+        return _choose(recipient, node, language=language)
+    return _finish(recipient, node, language=language)

@@ -88,13 +88,13 @@ def indicators(request):
                   or qs.order_by("-period_start").values_list("period_start", flat=True).first())
         qs = qs.filter(period_start=latest) if latest else qs.none()
     rows = list(qs.values("ward_code", "period_start", "value", "valid_fraction", "source", "methodology_version"))
-    meta = _ward_meta()
 
     if level == "wards":
         out = [dict(code=r["ward_code"], period_start=r["period_start"], value=r["value"],
                     valid_fraction=r["valid_fraction"], status="Derived" if r["source"] == "derived" else "Observed")
                for r in rows if not request.GET.get("code") or r["ward_code"] == request.GET["code"]]
     else:
+        meta = _ward_meta()
         groups = defaultdict(lambda: defaultdict(list))
         totals = defaultdict(float)
         hierarchy = _ward_hierarchy()

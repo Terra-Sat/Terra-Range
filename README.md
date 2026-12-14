@@ -200,6 +200,8 @@ Every dataset is registered in `config/sources.yaml` and in the `data_sources` t
 | Vegetation | MODIS MOD13Q1 NDVI | 250 m, 16-day | Use the SummaryQA band for pixel masking; apply the 0.0001 scale factor |
 | Rainfall | CHIRPS v2 | 0.05°, daily/pentad | Add CHIRPS-GEFS for short-range forward look |
 | Surface water | JRC Global Surface Water | 30 m | Occurrence and seasonality bands; not a functionality indicator |
+| Historical land cover | [Dynamic World V1](https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1), via Google Earth Engine | 10 m, 2015–present | Current GEE path creates annual per-pixel modal labels and summarizes nine classes by ward; 2015 and the current year may be partial |
+| Alternative historical land cover | [ESA CCI/C3S MRLC](https://climate.esa.int/en/projects/land-cover/data/) | about 300 m, annual, 2000–2020 | File-based GeoTIFF import; only ward class shares are stored, not source rasters |
 | Population | KNBS 2019 census; WorldPop constrained | ward / 100 m | KNBS provides control totals, WorldPop provides spatial distribution |
 | Livelihood zones | FEWS NET Kenya | polygon | Drives vulnerability dimension weights |
 | Food security | NDMA bulletins, IPC Kenya ASAL | county / ward | Primary validation ground truth |
@@ -673,6 +675,8 @@ Languages for advisory content are managed in `frontend/i18n/` and the advisory 
 
 Base path: `/api/v1/`. Missing data is returned as explicit `null` plus a `data_status`, never as an invented value.
 
+The dashboard's **Browse all stored data** link opens `/data/`, a searchable, paginated explorer for ward indicators and statistics, observations, WFP market prices, parsed climate indices, public water points, seasonal outlooks, raster metadata and ingestion runs. The explorer API is `GET /api/v1/boundaries/data-explorer/`; pass a `dataset` to page through its records, or add `format=csv` to download all matching records. Restricted water points and private messaging/operational records are not exposed. The dashboard's **Food and livestock market prices** insight charts one selected commodity, market and price unit through `GET /api/v1/boundaries/market-prices/`; these are regional context values, not ward observations. Historical land cover is available from `GET /api/v1/boundaries/land-cover/?product=dynamic-world-v1&year=YYYY`; it serves ward-level class shares, not source rasters.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /areas/`, `/areas/{id}/` | Administrative areas and profiles |
@@ -791,6 +795,19 @@ make export
 python -m venv .venv-backend && source .venv-backend/bin/activate
 pip install -r backend/requirements.txt
 python backend/manage.py migrate
+# For Dynamic World, install earthengine-api from requirements above, then
+# authenticate Earth Engine and set the Google Cloud project used for requests.
+earthengine authenticate
+export EE_PROJECT="your-earth-engine-cloud-project-id"
+python backend/manage.py update_landcover_gee --start-year 2015 --end-year 2026
+# If a run stops, completed years are saved; resume at the first year not reported as stored.
+
+# Optional alternative: download ESA CCI/C3S maps and process GeoTIFFs.
+# Only ward summaries enter the database; source rasters stay outside the repo.
+# The input must be a georeferenced categorical GeoTIFF with original class codes in band 1.
+python backend/manage.py update_landcover --year 2000 --tif /path/to/esa_cci_2000.tif
+# Or process a directory with one .tif/.tiff whose filename contains each year (2000-2020)
+python backend/manage.py update_landcover --input-dir /path/to/esa_cci/
 python backend/manage.py load_run data/processed/<run_id>/manifest.json
 
 # 7. Serve

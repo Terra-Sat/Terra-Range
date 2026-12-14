@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.messaging.consent import apply_intent
 from apps.messaging.core.keywords import Intent
+from apps.messaging.enums import Channel
 from apps.messaging.models import OutboundLog, Recipient
 from apps.messaging.providers.base import SendResult
 from apps.messaging.providers.fake import FakeSmsProvider
@@ -33,6 +34,18 @@ def test_active_recipients_only_returns_consented_people_in_the_ward():
     make_recipient("+254711000004", "LOIYANGALANI")  # other ward
     assert list(active_recipients(ward_code="NORTH-HORR")) == [good]
     assert active_recipients().count() == 2
+
+
+def test_language_filter_uses_whatsapp_preference_only_for_whatsapp():
+    recipient = make_recipient("+254711000005", "NORTH-HORR")
+    recipient.whatsapp_language = "am"
+    recipient.save(update_fields=["whatsapp_language"])
+    apply_intent(recipient, Intent.JOIN, occurred_at=timezone.now(), channel=Channel.WHATSAPP)
+    apply_intent(recipient, Intent.CONFIRM, occurred_at=timezone.now(), channel=Channel.WHATSAPP)
+
+    assert list(active_recipients(language="en", channel=Channel.SMS)) == [recipient]
+    assert list(active_recipients(language="am", channel=Channel.WHATSAPP)) == [recipient]
+    assert not active_recipients(language="en", channel=Channel.WHATSAPP).exists()
 
 
 def test_same_reference_never_sends_twice():

@@ -26,3 +26,27 @@ def test_parse_intent(text, expected):
 
 def test_nbsp_and_tabs_are_whitespace():
     assert parse_intent("\u00a0STOP\t") == Intent.STOP
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("نعم", Intent.CONFIRM),
+        ("አዎ", Intent.CONFIRM),
+        ("إيقاف", Intent.STOP),
+        ("አቁም", Intent.STOP),
+        ("LANGUAGE", Intent.LANGUAGE),
+        ("ቋንቋ", Intent.LANGUAGE),
+        ("LUQAD", Intent.LANGUAGE),
+        ("AFAAN", Intent.LANGUAGE),
+        ("ISBEDDEL", Intent.TREND),
+        ("DHAABI", Intent.STOP),
+    ],
+)
+def test_whatsapp_intents_include_selected_languages(text, expected):
+    assert parse_intent(text, channel="whatsapp") == expected
+
+
+def test_non_whatsapp_intents_do_not_expand_when_new_languages_are_added():
+    assert parse_intent("نعم") == Intent.UNKNOWN
+    assert parse_intent("LANGUAGE") == Intent.UNKNOWN

@@ -1,9 +1,11 @@
 from django.urls import path
 
-from . import data_views, indicator_views, map_export_views, pixel_views as v, stats_views, views, water_views
+from . import data_views, indicator_views, landcover_views, map_export_views, pixel_views as v, stats_views, views, water_views
 
 urlpatterns = [
     path("data-explorer/", data_views.data_explorer, name="data-explorer"),
+    path("land-cover/", landcover_views.land_cover, name="land-cover"),
+    path("market-prices/", data_views.market_price_series, name="market-prices"),
     path("indicators/", indicator_views.indicators, name="indicators"),
     path("stats/", stats_views.stats, name="stats"),
     path("climate/", stats_views.climate_drivers, name="climate-drivers"),

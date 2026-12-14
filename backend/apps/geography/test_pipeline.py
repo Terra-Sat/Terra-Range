@@ -175,6 +175,16 @@ class DataExplorerApi(TestCase):
         self.assertEqual(payload["rows"][0]["market"], "Marsabit")
         self.assertIn("price", payload["columns"])
 
+    def test_market_price_series_preserves_market_and_unit(self):
+        response = data_views.market_price_series(
+            rf.get("/", {"commodity": "Maize", "market": "Marsabit", "unit": "KG", "currency": "KES"})
+        )
+        payload = body(response)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["selected"]["market"], "Marsabit")
+        self.assertEqual(payload["selected"]["unit"], "KG")
+        self.assertEqual(payload["series"][0]["price"], 40)
+
     def test_csv_export_contains_all_filtered_market_rows(self):
         response = data_views.data_explorer(
             rf.get("/", {"dataset": "market_prices", "q": "Maize", "format": "csv"})

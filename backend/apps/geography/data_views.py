@@ -2,6 +2,8 @@
 import csv
 import io
 import json
+import math
+from datetime import date
 
 from django.db.models import Q
 from django.http import JsonResponse, StreamingHttpResponse
@@ -11,6 +13,7 @@ from apps.observations.models import ObservationSeries
 from .models import (
     ClimateIndex,
     IngestRun,
+    LandCoverShare,
     PixelLayer,
     SeasonalOutlook,
     WardClassShare,
@@ -40,6 +43,12 @@ DATASETS = {
         "label": "Ward statistics",
         "description": "Population, terrain, land cover and water statistics by ward.",
         "columns": ("stat", "ward_code", "value", "source", "reference_year"),
+    },
+    "land_cover_shares": {
+        "label": "Historical land-cover class shares",
+        "description": "Annual ESA CCI land-cover class percentages by ward; no source rasters are stored.",
+        "columns": ("product", "year", "ward_code", "class_code", "share_pct", "pixel_count",
+                    "valid_pixels", "methodology_version"),
     },
     "observations": {
         "label": "Observed measurements",
@@ -110,6 +119,106 @@ def _market_rows():
     rows.sort(key=lambda row: (row.get("date", ""), row.get("market", ""), row.get("commodity", "")),
               reverse=True)
     return rows
+
+
+def market_price_series(request):
+    """Return one WFP commodity/market price series without treating it as ward data."""
+    source_rows = _market_rows()
+    if not source_rows:
+        return JsonResponse({"error": "WFP food-price records are not loaded."}, status=503)
+
+    records = []
+    for row in source_rows:
+        commodity = (row.get("commodity") or "").strip()
+        market = (row.get("market") or "").strip()
+        unit = (row.get("unit") or "").strip()
+        currency = (row.get("currency") or "").strip()
+        try:
+            observed = date.fromisoformat((row.get("date") or "").strip())
+            price = float(row.get("price", ""))
+        except (TypeError, ValueError):
+            continue
+        if commodity and market and math.isfinite(price):
+            records.append({
+                "commodity": commodity,
+                "market": market,
+                "unit": unit,
+                "currency": currency,
+                "date": observed.isoformat(),
+                "price": price,
+            })
+    if not records:
+        return JsonResponse({"error": "No valid WFP food-price observations are available."}, status=503)
+
+    commodities = sorted({row["commodity"] for row in records})
+    commodity = request.GET.get("commodity", "").strip()
+    if not commodity:
+        commodity = "Maize (white)" if "Maize (white)" in commodities else commodities[0]
+    if commodity not in commodities:
+        return JsonResponse({"error": "Unknown commodity."}, status=400)
+
+    options = {}
+    for row in records:
+        if row["commodity"] != commodity:
+            continue
+        key = (row["market"], row["unit"], row["currency"])
+        option = options.setdefault(key, {
+            "market": row["market"],
+            "unit": row["unit"],
+            "currency": row["currency"],
+            "records": 0,
+            "latest_date": row["date"],
+        })
+        option["records"] += 1
+        option["latest_date"] = max(option["latest_date"], row["date"])
+    markets = sorted(options.values(), key=lambda item: (
+        item["market"].casefold(), item["unit"].casefold(), item["currency"].casefold()
+    ))
+
+    requested_market = request.GET.get("market", "").strip()
+    requested_unit = request.GET.get("unit", "").strip()
+    requested_currency = request.GET.get("currency", "").strip()
+    if requested_market:
+        candidates = [
+            item for item in markets
+            if item["market"] == requested_market
+            and (not requested_unit or item["unit"] == requested_unit)
+            and (not requested_currency or item["currency"] == requested_currency)
+        ]
+        if not candidates:
+            return JsonResponse({"error": "Unknown market or price unit for this commodity."}, status=400)
+        selected = max(candidates, key=lambda item: (item["latest_date"], item["records"]))
+    else:
+        selected = next((item for item in markets if item["market"].casefold() == "marsabit"), None)
+        if selected is None:
+            selected = max(markets, key=lambda item: (item["latest_date"], item["records"]))
+
+    grouped = {}
+    for row in records:
+        if (row["commodity"], row["market"], row["unit"], row["currency"]) != (
+            commodity, selected["market"], selected["unit"], selected["currency"]
+        ):
+            continue
+        total, count = grouped.get(row["date"], (0.0, 0))
+        grouped[row["date"]] = (total + row["price"], count + 1)
+
+    series = [
+        {"date": observed, "price": total / count, "observations": count}
+        for observed, (total, count) in sorted(grouped.items())
+    ]
+    latest = series[-1]
+    return JsonResponse({
+        "commodities": commodities,
+        "markets": markets,
+        "selected": {
+            "commodity": commodity,
+            "market": selected["market"],
+            "unit": selected["unit"],
+            "currency": selected["currency"],
+        },
+        "series": series,
+        "latest": latest,
+    })
 
 
 def _climate_rows():
@@ -183,6 +292,8 @@ def _catalog():
          "valid_values": WardIndicator.objects.filter(value__isnull=False).count()},
         {"id": "ward_statistics", **DATASETS["ward_statistics"], "records": stats_rows,
          "valid_values": WardStat.objects.filter(value__isnull=False).count()},
+        {"id": "land_cover_shares", **DATASETS["land_cover_shares"],
+         "records": LandCoverShare.objects.count()},
         {"id": "observations", **DATASETS["observations"], "records": ObservationSeries.objects.count(),
          "valid_values": ObservationSeries.objects.count()},
         {"id": "market_prices", **DATASETS["market_prices"], "records": len(markets),
@@ -256,6 +367,14 @@ def _db_rows(dataset, query):
         if query:
             qs = qs.filter(Q(stat__icontains=query) | Q(ward_code__icontains=query) | Q(source__icontains=query))
         return qs.order_by("stat", "ward_code").values(*DATASETS[dataset]["columns"])
+    if dataset == "land_cover_shares":
+        qs = LandCoverShare.objects.all()
+        if query:
+            qs = qs.filter(
+                Q(product__icontains=query) | Q(ward_code__icontains=query) |
+                Q(methodology_version__icontains=query)
+            )
+        return qs.order_by("-year", "ward_code", "class_code").values(*DATASETS[dataset]["columns"])
     if dataset == "observations":
         qs = ObservationSeries.objects.all()
         if query:
