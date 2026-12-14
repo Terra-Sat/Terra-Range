@@ -2649,7 +2649,12 @@
       function waterPointsInScope() {
         if (!S.feats.wards) return S.water;
         const wardCodes = new Set(visible("wards").map((feature) => feature.n.code));
-        return S.water.filter((feature) => wardCodes.has(String(feature.properties?.ward || "")));
+        return S.water.filter((feature) => {
+          const ward = feature.properties?.ward;
+          // Some imported public sources have coordinates but no ward assignment.
+          // Keep those visible; an empty/missing ward must not make the point vanish.
+          return ward == null || ward === "" || wardCodes.has(String(ward));
+        });
       }
       async function loadWaterPoints() {
         try {
