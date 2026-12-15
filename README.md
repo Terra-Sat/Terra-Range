@@ -677,6 +677,8 @@ Base path: `/api/v1/`. Missing data is returned as explicit `null` plus a `data_
 
 The dashboard's **Browse all stored data** link opens `/data/`, a searchable, paginated explorer for ward indicators and statistics, observations, WFP market prices, parsed climate indices, public water points, seasonal outlooks, raster metadata and ingestion runs. The explorer API is `GET /api/v1/boundaries/data-explorer/`; pass a `dataset` to page through its records, or add `format=csv` to download all matching records. Restricted water points and private messaging/operational records are not exposed. The dashboard's **Food and livestock market prices** insight charts one selected commodity, market and price unit through `GET /api/v1/boundaries/market-prices/`; these are regional context values, not ward observations. Historical land cover is available from `GET /api/v1/boundaries/land-cover/?product=dynamic-world-v1&year=YYYY`; it serves ward-level class shares, not source rasters.
 
+To view land use and land cover on the dashboard, open **Historical land cover** in the sidebar, enable **Show selected class by ward**, then select a product, year and class. Ward colors show the share of valid pixels belonging to that class. Dynamic World currently has annual summaries for 2015–2026; 2015 is partial and 2026 is year-to-date. The map summarizes each ward and does not display 10 m pixel boundaries. The API returns the products, years and classes available in the database.
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /areas/`, `/areas/{id}/` | Administrative areas and profiles |

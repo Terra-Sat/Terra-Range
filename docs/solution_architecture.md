@@ -199,10 +199,10 @@ and product-specific class metadata.
 Dynamic World begins on June 27, 2015, so 2015 is partial. A 2026 import
 executed before year-end is also partial and should be treated as provisional.
 
-**Current data status:** the Dynamic World importer is implemented, but no
-annual land-cover rows have been imported yet. The `LandCoverShare` migration
-must be applied before ingestion; Earth Engine authentication and `EE_PROJECT`
-must also be configured.
+**Current data status:** the deployed database has Dynamic World annual ward
+summaries for 2015–2026. The 2015 series is partial, and 2026 is year-to-date.
+For another environment, apply the `LandCoverShare` migration, configure Earth
+Engine authentication and `EE_PROJECT`, then run the importer above.
 
 ### 2. Field verification
 1. Kobo or field tools collect local observations.

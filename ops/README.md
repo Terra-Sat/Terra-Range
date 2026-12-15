@@ -3,10 +3,10 @@
 ## Production web service
 
 Build the web image from the repository root with the root `Dockerfile`. It uses
-`config.settings_production`, collects static assets at container startup, and
-serves Django through Gunicorn. The image includes GDAL and GEOS runtime
-libraries required by Django's PostGIS backend. Do not use the development
-`runserver` command for a public deployment.
+`config.settings_production`, applies database migrations and collects static
+assets at container startup, then serves Django through Gunicorn. The image
+includes GDAL and GEOS runtime libraries required by Django's PostGIS backend.
+Do not use the development `runserver` command for a public deployment.
 
 This is also the required settings profile for WhatsApp pasture summaries: it
 installs `apps.geography` and reads the ward indicators from the PostGIS-backed
@@ -37,8 +37,10 @@ python backend/manage.py load_locations --wards-geojson backend/data/wards.geojs
 
 The location load is required for WhatsApp's county → sub-county → ward selection after a person
 replies `YES`. It is safe to rerun after migrations; it updates locations by code.
-The container's startup command runs `collectstatic` and then Gunicorn, binding
-to the host-provided `PORT` (or `8000` for local container runs).
+The container's startup command applies Django migrations, runs `collectstatic`,
+and then starts Gunicorn, binding to the host-provided `PORT` (or `8000` for
+local container runs). Migrations create the land-cover summary and observation
+tables used by the dashboard APIs.
 Gunicorn starts with one worker to limit per-instance memory use; increase the
 worker count only after checking Render memory and request concurrency.
 
