@@ -153,6 +153,7 @@ def _pasture_trend_reply(recipient, channel=Channel.SMS):
         ward_label=_ward_label(recipient),
         language=language,
         nearby=nearby,
+        whatsapp=channel == Channel.WHATSAPP,
     )
 
 

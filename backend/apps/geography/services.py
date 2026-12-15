@@ -423,6 +423,7 @@ def format_ward_pasture_summary(
     ward_label: str,
     language: str = "en",
     nearby: NearbyPastureComparison | None = None,
+    whatsapp: bool = False,
     api_key: str | None = None,
     session=None,
 ) -> str:
@@ -449,7 +450,7 @@ def format_ward_pasture_summary(
     else:
         text = deterministic
     if nearby is None or nearby.period is None:
-        return text
+        return _format_whatsapp_pasture_summary(text, summary, ward_label, language) if whatsapp else text
 
     if nearby.better_wards:
         places = ", ".join(
@@ -464,24 +465,50 @@ def format_ward_pasture_summary(
             "om": f"{text} Gandoota dhihoo kiilomeetira {nearby.radius_km} keessatti mallattoo dheeraa cimaa qaban ({nearby.period}): {places}. Socho'uu dura dheera, bishaanii fi karaa naannoo irratti mirkaneessaa.",
         }.get(language)
         if nearby_text:
-            return nearby_text
-        return (
+            text = nearby_text
+        else:
+            text = (
             f"{text} Nearby wards within {nearby.radius_km} km with a stronger satellite pasture signal ({nearby.period}): {places}. "
             "Check pasture, water and route access locally before travelling."
-        )
+            )
+        return _format_whatsapp_pasture_summary(text, summary, ward_label, language) if whatsapp else text
 
     if nearby.compared_wards:
-        return {
+        text = {
             "sw": f"{text} Hakuna wadi ya karibu yenye ishara bora kati ya maeneo yenye data inayolinganishwa.",
             "ar": f"{text} لم يُعثر على حي قريب بإشارة أقوى بين المناطق ذات البيانات القابلة للمقارنة.",
             "am": f"{text} ሊነጻጸሩ ከሚችሉ መረጃዎች መካከል የተሻለ ምልክት ያለው ቅርብ ወረዳ አልተገኘም።",
             "so": f"{text} Lama helin waax dhow oo leh calaamad ka xoog badan meelaha xogtooda la barbar dhigi karo.",
             "om": f"{text} Odeeffannoo wal bira qabamuu danda'u keessaa gandi dhihoo mallattoo cimaa qabu hin argamne.",
         }.get(language, f"{text} No nearby ward with a stronger signal was found among the wards with comparable data.")
-    return {
+        return _format_whatsapp_pasture_summary(text, summary, ward_label, language) if whatsapp else text
+    text = {
         "sw": f"{text} Hakuna data ya satelaiti inayolinganishwa ya malisho kwa maeneo ya karibu.",
         "ar": f"{text} لا تتوفر بيانات حديثة قابلة للمقارنة عن المراعي في المناطق القريبة.",
         "am": f"{text} ለአቅራቢያ አካባቢዎች ሊነጻጸር የሚችል የቅርብ ጊዜ የግጦሽ መረጃ የለም።",
         "so": f"{text} Xog daaq oo dhow oo la barbar dhigi karo lama hayo.",
         "om": f"{text} Naannolee dhihoo keessatti odeeffannoon dheeraa wal bira qabamuu danda'u hin jiru.",
     }.get(language, f"{text} Comparable recent satellite pasture data is not available for nearby wards.")
+    return _format_whatsapp_pasture_summary(text, summary, ward_label, language) if whatsapp else text
+
+
+def _format_whatsapp_pasture_summary(text, summary, ward_label, language):
+    """Give WhatsApp trend replies a ward-specific heading and compact evidence block."""
+    labels = {
+        "en": ("PASTURE UPDATE", "Latest data", "Compared with", "Coverage"),
+        "sw": ("TAARIFA YA MALISHO", "Data ya karibuni", "Ikilinganishwa na", "Ufunikaji wa data"),
+        "ar": ("تحديث المراعي", "أحدث بيانات", "مقارنةً بـ", "تغطية البيانات"),
+        "am": ("የግጦሽ ዝመና", "የቅርብ መረጃ", "ከዚህ ጋር ሲነጻጸር", "የመረጃ ሽፋን"),
+        "so": ("CUSBOONAYSIINTA DAAQA", "Xogtii ugu dambaysay", "Marka loo eego", "Daboolka xogta"),
+        "om": ("ODEEFFANNOO DHEERAA", "Odeeffannoo dhumaa", "Yeroo ... waliin wal bira qabamu", "Uwwisa odeeffannoo"),
+    }
+    heading, latest_label, previous_label, coverage_label = labels.get(language, labels["en"])
+    lines = [f"*{heading} · {ward_label}*", "", text]
+    if summary.latest:
+        period = f"📅 *{latest_label}:* {summary.latest.month}"
+        if summary.previous:
+            period += f"  ·  *{previous_label}:* {summary.previous.month}"
+        lines.extend(["", period])
+        if summary.latest.data_coverage_percent is not None:
+            lines.append(f"📊 *{coverage_label}:* {summary.latest.data_coverage_percent:g}%")
+    return "\n".join(lines)
